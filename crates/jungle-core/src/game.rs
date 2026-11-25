@@ -1,5 +1,8 @@
-//! Browser-independent game state and undo history.
-use crate::{SearchOptions, position::*, tables::Tables};
+//! Browser-independent game state and undo history for the v2.0 shell.
+//!
+//! Superseded by [`crate::referee::Match`], which implements rules profile
+//! `desktop-jungle-v2`. This module stays only until the standalone shell moves to `Match`.
+use crate::{Limits, SearchOptions, position::*, tables::Tables};
 use std::collections::HashMap;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
@@ -29,12 +32,15 @@ impl Difficulty {
     }
     pub fn options(self) -> SearchOptions {
         SearchOptions {
-            time_limit_ms: match self {
-                Self::Easy => 400.0,
-                Self::Medium => 1200.0,
-                Self::Hard => 3000.0,
+            limits: Limits {
+                time_ms: Some(match self {
+                    Self::Easy => 400.0,
+                    Self::Medium => 1200.0,
+                    Self::Hard => 3000.0,
+                }),
+                depth: if self == Self::Easy { Some(3) } else { None },
+                nodes: None,
             },
-            max_depth: if self == Self::Easy { Some(3) } else { None },
             ..Default::default()
         }
     }
@@ -210,9 +216,19 @@ impl Game {
         }
         false
     }
-    pub fn search_options(&self) -> SearchOptions {
+    pub fn search_options(&self, t: &Tables) -> SearchOptions {
         let mut opts = self.difficulty.options();
-        opts.history_keys = self.history.iter().rev().take(32).rev().copied().collect();
+        // Every position played so far, the starting position included.
+        let start = Position::opening(self.first, t).hash.key();
+        opts.history = std::iter::once(start)
+            .chain(self.history.iter().map(|hash| hash.key()))
+            .collect();
+        opts.quiet_plies = self
+            .log
+            .iter()
+            .rev()
+            .take_while(|entry| !entry.captured)
+            .count() as u32;
         opts
     }
 }

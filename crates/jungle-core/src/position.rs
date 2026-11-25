@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 
 pub const BLUE: u8 = 1;
 pub const RED: u8 = 2;
+/// Side that moves first unless the host says otherwise.
+pub const DEFAULT_FIRST: u8 = RED;
 pub const RAT: u8 = 1;
 pub const TIGER: u8 = 6;
 pub const LION: u8 = 7;
@@ -65,32 +67,76 @@ pub fn neighbor(sq: usize, dr: i32, dc: i32) -> Option<usize> {
         None
     }
 }
-pub fn capture(a: u8, asq: usize, d: u8, dsq: usize) -> bool {
-    let ap = pt(a);
-    let dp = pt(d);
-    if ap == ELEPHANT && dp == RAT {
+/// The rank a piece fights with on `square`: zero while it stands on a trap that its
+/// owner does not own. Friendly traps change nothing.
+pub fn effective_rank(code: u8, square: usize) -> u8 {
+    let trap_owner = trap(square);
+    if trap_owner != 0 && trap_owner != owner(code) {
+        0
+    } else {
+        pt(code)
+    }
+}
+/// Whether the piece `attacker` standing on `from` may capture `defender` standing on `to`.
+/// Both pieces are compared where they stand, before anything moves.
+pub fn capture(attacker: u8, from: usize, defender: u8, to: usize) -> bool {
+    // A capture never crosses the boundary between water and land, in either direction.
+    if water(from) != water(to) {
         return false;
     }
-    if ap == RAT && dp == ELEPHANT {
-        return !water(asq);
+    let attack = pt(attacker);
+    let defense = pt(defender);
+    let attack_rank = effective_rank(attacker, from);
+    let defense_rank = effective_rank(defender, to);
+    // A trapped attacker (rank zero) cannot capture a defender that still has a rank.
+    if attack_rank == 0 {
+        return defense_rank == 0;
     }
-    if dp == RAT && water(dsq) {
-        return ap == RAT && water(asq);
+    if attack == RAT && defense == ELEPHANT {
+        return true;
     }
-    let ar = if trap(asq) != 0 && trap(asq) != owner(a) {
-        0
-    } else {
-        ap
-    };
-    let dr = if trap(dsq) != 0 && trap(dsq) != owner(d) {
-        0
-    } else {
-        dp
-    };
-    ar >= dr
+    if attack == ELEPHANT && defense == RAT {
+        return defense_rank == 0;
+    }
+    attack_rank >= defense_rank
+}
+/// Sorts encoded moves by source square, then destination square: the order the Arena
+/// contract uses for legal-move lists. An encoded move keeps the source in its low 6 bits
+/// and the destination in the next 6, so the squares swap places to form the sort key.
+fn sort_by_squares(moves: &mut [i32]) {
+    fn key(mv: i32) -> i32 {
+        (mv & 63) << 6 | (mv >> 6) & 63
+    }
+    for i in 1..moves.len() {
+        let mv = moves[i];
+        let mut j = i;
+        while j > 0 && key(moves[j - 1]) > key(mv) {
+            moves[j] = moves[j - 1];
+            j -= 1;
+        }
+        moves[j] = mv;
+    }
+}
+/// Replaces the entry `from` with `to` in a side's piece list and restores its sort order.
+/// Piece lists always stay sorted by square, so a position does not depend on the order
+/// in which its moves were made and `make` is exactly undone by `undo`.
+fn relocate(list: &mut [usize], from: usize, to: usize) {
+    let mut index = list
+        .iter()
+        .position(|&square| square == from)
+        .expect("a moved piece is listed on its square");
+    list[index] = to;
+    while index > 0 && list[index - 1] > list[index] {
+        list.swap(index - 1, index);
+        index -= 1;
+    }
+    while index + 1 < list.len() && list[index] > list[index + 1] {
+        list.swap(index, index + 1);
+        index += 1;
+    }
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct HashPair {
     pub hi: i32,
     pub lo: i32,
@@ -101,6 +147,8 @@ impl HashPair {
     }
 }
 
+/// `Serialize` and `Deserialize` serve the v2 shell, which exchanges the engine's reply
+/// as JSON.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Move {
@@ -136,31 +184,39 @@ pub struct Position {
     pub hash: HashPair,
     pub side: u8,
 }
+/// The sixteen opening pieces as `[animal, side, row, column]`, listed in board order.
+/// Sides and animals are the canonical codes; index a square as `row * 7 + column`.
+pub fn opening_pieces() -> Pieces {
+    vec![
+        [7, BLUE, 0, 0],
+        [6, BLUE, 0, 6],
+        [3, BLUE, 1, 1],
+        [2, BLUE, 1, 5],
+        [1, BLUE, 2, 0],
+        [5, BLUE, 2, 2],
+        [4, BLUE, 2, 4],
+        [8, BLUE, 2, 6],
+        [8, RED, 6, 0],
+        [4, RED, 6, 2],
+        [5, RED, 6, 4],
+        [1, RED, 6, 6],
+        [2, RED, 7, 1],
+        [3, RED, 7, 5],
+        [6, RED, 8, 0],
+        [7, RED, 8, 6],
+    ]
+}
 impl Position {
+    /// The opening position with the default first mover to play.
     pub fn initial(t: &Tables) -> Self {
-        Self::from_pieces(
-            &[
-                [7, 1, 0, 0],
-                [6, 1, 0, 6],
-                [3, 1, 1, 1],
-                [2, 1, 1, 5],
-                [1, 1, 2, 0],
-                [5, 1, 2, 2],
-                [4, 1, 2, 4],
-                [8, 1, 2, 6],
-                [6, 2, 8, 0],
-                [7, 2, 8, 6],
-                [2, 2, 7, 1],
-                [3, 2, 7, 5],
-                [8, 2, 6, 0],
-                [4, 2, 6, 2],
-                [5, 2, 6, 4],
-                [1, 2, 6, 6],
-            ],
-            BLUE,
-            t,
-        )
-        .unwrap()
+        Self::opening(DEFAULT_FIRST, t)
+    }
+    /// The opening position with `first` to play. The board itself never changes.
+    pub fn opening(first: u8, t: &Tables) -> Self {
+        let first = if first == BLUE { BLUE } else { RED };
+        Self::from_pieces(&opening_pieces(), first, t).unwrap_or_else(|problem| {
+            unreachable!("the opening is a valid position: {problem}")
+        })
     }
     pub fn from_pieces(pieces: &[[u8; 4]], side: u8, t: &Tables) -> Result<Self, String> {
         if side != BLUE && side != RED {
@@ -219,10 +275,14 @@ impl Position {
             })
             .collect()
     }
+    /// Every legal move for `side` as an encoded move, sorted by source then destination
+    /// square. This is the order the Arena contract uses for its legal-move lists.
     pub fn moves(&self, side: u8, t: &Tables) -> Vec<i32> {
         let mut out = [0; 80];
         let n = self.generate(&mut out, side, t, false);
-        out[..n].to_vec()
+        let mut moves = out[..n].to_vec();
+        sort_by_squares(&mut moves);
+        moves
     }
     pub fn generate(&self, out: &mut [i32; 80], side: u8, t: &Tables, noisy: bool) -> usize {
         let mut n = 0;
@@ -288,20 +348,15 @@ impl Position {
         let o = 3 - s;
         self.grid[f] = 0;
         self.grid[d] = code as u8;
-        for sq in &mut self.squares[s][..self.count[s]] {
-            if *sq == f {
-                *sq = d;
-                break;
-            }
-        }
+        relocate(&mut self.squares[s][..self.count[s]], f, d);
         self.pst[s] += t.pst[code * SQ + d] - t.pst[code * SQ + f];
         if captured != 0 {
-            let i = self.squares[o][..self.count[o]]
-                .iter()
-                .position(|&sq| sq == d)
-                .unwrap();
-            self.squares[o].copy_within(i + 1..self.count[o], i);
+            let list = &mut self.squares[o][..self.count[o]];
+            let i = list.iter().position(|&sq| sq == d).unwrap();
+            list.copy_within(i + 1..self.count[o], i);
             self.count[o] -= 1;
+            // Clear the slot freed at the end so a position equals one rebuilt from scratch.
+            self.squares[o][self.count[o]] = 0;
             self.mat[o] -= t.value[captured];
             self.pst[o] -= t.pst[captured * SQ + d];
             self.hash.hi ^= t.zhi[d * 17 + captured];
@@ -320,15 +375,16 @@ impl Position {
         let o = 3 - s;
         self.grid[f] = code as u8;
         self.grid[d] = captured as u8;
-        for sq in &mut self.squares[s][..self.count[s]] {
-            if *sq == d {
-                *sq = f;
-                break;
-            }
-        }
+        relocate(&mut self.squares[s][..self.count[s]], d, f);
         self.pst[s] += t.pst[code * SQ + f] - t.pst[code * SQ + d];
         if captured != 0 {
-            self.squares[o][self.count[o]] = d;
+            // Put the restored piece back at its sorted place in its side's list.
+            let i = self.squares[o][..self.count[o]]
+                .iter()
+                .position(|&sq| sq > d)
+                .unwrap_or(self.count[o]);
+            self.squares[o].copy_within(i..self.count[o], i + 1);
+            self.squares[o][i] = d;
             self.count[o] += 1;
             self.mat[o] += t.value[captured];
             self.pst[o] += t.pst[captured * SQ + d];

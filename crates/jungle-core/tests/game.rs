@@ -85,46 +85,4 @@ fn flip_is_view_only_and_ai_cannot_be_clicked() {
     assert_eq!(g.select(14, &t), None);
     assert!(!g.can_undo());
 }
-#[test]
-fn timeout_leaves_completed_iteration_and_legal_move() {
-    let mut e = Engine::new(12);
-    let p = Position::initial(&e.tables);
-    let mut clock = 0.0;
-    let mut last = None;
-    let r = e
-        .search(
-            &p.pieces(),
-            BLUE,
-            &SearchOptions {
-                time_limit_ms: 1.0,
-                ..Default::default()
-            },
-            &mut || {
-                clock += 0.01;
-                clock
-            },
-            &mut |r| last = Some(r.clone()),
-        )
-        .unwrap();
-    let mv = r.best_move.unwrap();
-    let (f, d) = mv.squares();
-    assert!(p.moves(BLUE, &e.tables).contains(&encode(f, d, p.grid[d])));
-    if let Some(last) = last {
-        assert_eq!(r.best_move, last.best_move);
-        assert_eq!(r.depth, last.depth);
-    }
-}
-#[test]
-fn mate_normalization() {
-    for ply in [0, 5, 40] {
-        for score in [25.25, 100020.0, -100020.0] {
-            assert_eq!(
-                jungle_core::search::score_from_tt(
-                    jungle_core::search::score_to_tt(score, ply),
-                    ply
-                ),
-                score
-            );
-        }
-    }
-}
+// Search behaviour (time limits, proven results, draw awareness) is covered by tests/search.rs.

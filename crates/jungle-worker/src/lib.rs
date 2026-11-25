@@ -1,18 +1,22 @@
-use jungle_core::{Engine as CoreEngine, evaluation::evaluate, *};
+//! Standalone engine worker: the same `jungle-core` the Arena component uses, reached
+//! from JavaScript through wasm-bindgen and driven by the browser's clock.
+//!
+//! The wire types here are transitional. They carry the v2 shell's JSON protocol until
+//! the shell moves to the Arena-shaped snapshot protocol.
+use jungle_core::{Engine as CoreEngine, *};
 use serde::{Deserialize, Serialize};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::prelude::*;
 
-fn error(e: impl ToString) -> JsValue {
-    js_sys::Error::new(&e.to_string()).into()
+fn error(problem: impl ToString) -> JsValue {
+    js_sys::Error::new(&problem.to_string()).into()
 }
-fn js<T: Serialize>(v: &T) -> Result<JsValue, JsValue> {
-    v.serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+fn js<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
+    value
+        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
         .map_err(error)
 }
-fn decode<T: serde::de::DeserializeOwned>(v: JsValue) -> Result<T, JsValue> {
-    serde_wasm_bindgen::from_value(v).map_err(error)
-}
+/// Milliseconds since the page's time origin.
 fn now() -> f64 {
     let performance = js_sys::Reflect::get(&js_sys::global(), &"performance".into()).unwrap();
     let function = js_sys::Reflect::get(&performance, &"now".into())
@@ -21,77 +25,6 @@ fn now() -> f64 {
     function.call0(&performance).unwrap().as_f64().unwrap()
 }
 
-/// Identical WebAssembly engine used by the browser worker and Node tools.
-#[wasm_bindgen]
-pub struct Engine {
-    inner: CoreEngine,
-}
-#[wasm_bindgen]
-impl Engine {
-    #[wasm_bindgen(constructor)]
-    pub fn new(tt_bits: u32) -> Self {
-        Self {
-            inner: CoreEngine::new(tt_bits),
-        }
-    }
-    pub fn clear(&mut self) {
-        self.inner.tt.clear()
-    }
-    pub fn search(
-        &mut self,
-        pieces: JsValue,
-        side: u8,
-        options: JsValue,
-        on_iteration: Option<js_sys::Function>,
-    ) -> Result<JsValue, JsValue> {
-        let pieces: Pieces = decode(pieces)?;
-        let options: SearchOptions = decode(options)?;
-        let result = self
-            .inner
-            .search(&pieces, side, &options, &mut now, &mut |r| {
-                if let Some(f) = &on_iteration {
-                    let _ = f.call1(&JsValue::NULL, &js(r).unwrap());
-                }
-            })
-            .map_err(error)?;
-        js(&result)
-    }
-    pub fn inspect(&self, pieces: JsValue, side: u8) -> Result<JsValue, JsValue> {
-        let pieces: Pieces = decode(pieces)?;
-        let p = Position::from_pieces(&pieces, side, &self.inner.tables).map_err(error)?;
-        js(
-            &serde_json::json!({"moves":p.moves(side,&self.inner.tables),"hash":p.hash,"evaluation":evaluate(&p,side,&self.inner.tables),"winner":p.winner(),"material":p.mat,"pst":p.pst}),
-        )
-    }
-    pub fn set_weights(&mut self, weights: JsValue) -> Result<(), JsValue> {
-        let w: Weights = decode(weights)?;
-        if serde_json::to_value(&w)
-            .map_err(error)?
-            .as_object()
-            .unwrap()
-            .values()
-            .any(|v| v.as_f64().is_none_or(|x| !x.is_finite()))
-        {
-            return Err(error("Weights must be finite"));
-        }
-        self.inner.tables = Tables::new(w);
-        self.clear();
-        Ok(())
-    }
-    pub fn defaults(&self) -> Result<JsValue, JsValue> {
-        js(&Weights::default())
-    }
-    pub fn round_trip(&self, pieces: JsValue, side: u8, mv: i32) -> Result<JsValue, JsValue> {
-        let mut p = Position::from_pieces(&decode::<Pieces>(pieces)?, side, &self.inner.tables)
-            .map_err(error)?;
-        if !p.moves(side, &self.inner.tables).contains(&mv) {
-            return Err(error("Invalid move"));
-        }
-        p.make(mv, &self.inner.tables);
-        p.undo(mv, &self.inner.tables);
-        js(&serde_json::json!({"pieces":p.pieces(),"hash":p.hash,"material":p.mat,"pst":p.pst}))
-    }
-}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Request {
@@ -107,6 +40,7 @@ pub fn version() -> String {
     VERSION.into()
 }
 
+/// Installs the message handler of the engine worker and announces readiness.
 #[wasm_bindgen]
 pub fn start_worker() -> Result<(), JsValue> {
     let scope = js_sys::global().unchecked_into::<web_sys::DedicatedWorkerGlobalScope>();
@@ -117,42 +51,49 @@ pub fn start_worker() -> Result<(), JsValue> {
             let data = event.data();
             let id = js_sys::Reflect::get(&data, &"id".into())
                 .ok()
-                .and_then(|v| v.as_string())
+                .and_then(|value| value.as_string())
                 .unwrap_or_default();
             let send = |value: serde_json::Value| {
                 let _ = target.post_message(&js(&value).unwrap());
             };
-            match serde_wasm_bindgen::from_value::<Request>(data) {
-                Ok(req) => {
+            let reply = match serde_wasm_bindgen::from_value::<Request>(data) {
+                Err(problem) => Err(problem.to_string()),
+                Ok(Request {
+                    id,
+                    pieces,
+                    side_to_move,
+                    options,
+                }) => {
                     let mut engine = engine.borrow_mut();
-                    engine.tt.clear();
-                    let result = engine.search(
-                        &req.pieces,
-                        req.side_to_move,
-                        &req.options,
-                        &mut now,
-                        &mut |r| {
-                            let mut v = serde_json::to_value(r).unwrap();
-                            v["id"] = id.clone().into();
-                            v["type"] = "iteration".into();
-                            send(v)
-                        },
-                    );
-                    match result {
-                        Ok(r) => {
-                            let mut v = serde_json::to_value(r).unwrap();
-                            v["id"] = req.id.into();
-                            v["type"] = "result".into();
-                            send(v)
-                        }
-                        Err(e) => send(serde_json::json!({"type":"error","id":id,"message":e})),
-                    }
+                    let searched = Position::from_pieces(&pieces, side_to_move, &engine.tables)
+                        .map_err(|problem| problem.to_string())
+                        .and_then(|position| {
+                            engine
+                                .search(&position, &options, &mut now, &mut |step| {
+                                    let mut value = serde_json::to_value(step).unwrap();
+                                    value["id"] = id.clone().into();
+                                    value["type"] = "iteration".into();
+                                    send(value);
+                                })
+                                .map_err(|problem| problem.to_string())
+                        });
+                    searched.map(|result| {
+                        let mut value = serde_json::to_value(&result).unwrap();
+                        value["id"] = id.into();
+                        value["type"] = "result".into();
+                        value
+                    })
                 }
-                Err(e) => send(serde_json::json!({"type":"error","id":id,"message":e.to_string()})),
+            };
+            match reply {
+                Ok(value) => send(value),
+                Err(message) => {
+                    send(serde_json::json!({"type": "error", "id": id, "message": message}))
+                }
             }
         });
     scope.set_onmessage(Some(handler.as_ref().unchecked_ref()));
     handler.forget();
-    scope.post_message(&js(&serde_json::json!({"type":"ready","version":VERSION}))?)?;
+    scope.post_message(&js(&serde_json::json!({"type": "ready", "version": VERSION}))?)?;
     Ok(())
 }

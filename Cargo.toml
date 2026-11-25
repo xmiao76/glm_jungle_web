@@ -1,9 +1,19 @@
 [workspace]
-members = ["crates/jungle-core", "crates/jungle-app", "crates/jungle-worker"]
+members = [
+  "crates/jungle-core",
+  "crates/jungle-identity",
+  "crates/jungle-arena",
+  "crates/jungle-bench",
+  "crates/jungle-render",
+  "crates/jungle-entry",
+  "crates/jungle-fixture",
+  "crates/jungle-app",
+  "crates/jungle-worker",
+]
 resolver = "2"
 
 [workspace.package]
-version = "2.0.0"
+version = "3.0.0"
 edition = "2024"
 
 [workspace.dependencies]
@@ -13,10 +23,22 @@ wasm-bindgen = "0.2"
 js-sys = "0.3"
 web-sys = "0.3"
 serde-wasm-bindgen = "0.6"
+# Newest release whose MSRV (1.85) fits the pinned 1.94.1 toolchain.
+wit-bindgen = "=0.61.1"
 jungle-core = { path = "crates/jungle-core" }
+jungle-identity = { path = "crates/jungle-identity" }
+jungle-render = { path = "crates/jungle-render" }
+jungle-entry = { path = "crates/jungle-entry" }
 
 [profile.release]
 opt-level = 3
 lto = true
 codegen-units = 1
-panic = "abort"
+# The Arena component catches a panic in `choose-move` and answers with a legal move
+# instead of trapping, which would forfeit the game. Catching needs unwinding.
+panic = "unwind"
+
+# Tests and local tools run the search and the renderer; optimising them keeps the test
+# suite quick. The release build above is the one that ships.
+[profile.dev]
+opt-level = 1

@@ -1,0 +1,256 @@
+/* The conformance host. Colours follow the game's palette so the entrant's board sits
+   naturally on the page; the layout stays plain, because this is a tool. */
+:root {
+  color-scheme: dark;
+  --page: #141a22;
+  --panel: #1c242e;
+  --panel-edge: #2c3744;
+  --ink: #f1e9d8;
+  --ink-dim: #a9b0bb;
+  --brass: #e2b65f;
+  --red: #e6605a;
+  --blue: #5f8cf0;
+  --ok: #8fd39a;
+  --bad: #ff8a6a;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: radial-gradient(120% 90% at 50% 0%, #1f2a35 0%, var(--page) 60%);
+  color: var(--ink);
+  line-height: 1.45;
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: 20px 28px 8px;
+}
+
+h1 {
+  margin: 0 0 4px;
+  font-size: 22px;
+  letter-spacing: 0.02em;
+  color: var(--brass);
+}
+
+.topbar p {
+  margin: 0;
+  max-width: 62ch;
+  color: var(--ink-dim);
+  font-size: 14px;
+}
+
+code {
+  color: var(--ink);
+}
+
+.notice {
+  padding: 8px 12px;
+  border: 1px solid var(--panel-edge);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.notice[data-tone="bad"] {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.stage {
+  display: grid;
+  grid-template-columns: auto minmax(280px, 380px) auto;
+  gap: 20px;
+  justify-content: center;
+  align-items: start;
+  padding: 12px 28px 32px;
+}
+
+@media (max-width: 1180px) {
+  .stage {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.board,
+.match {
+  border: 1px solid var(--panel-edge);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.board {
+  padding: 12px;
+}
+
+.board-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.seat-tag {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 13px;
+  color: #fff;
+}
+
+.seat-tag.red {
+  background: var(--red);
+}
+
+.seat-tag.blue {
+  background: var(--blue);
+}
+
+.screen {
+  overflow: hidden;
+  border-radius: 8px;
+  background: #0c1016;
+}
+
+canvas {
+  display: block;
+  width: min(100%, 336px);
+  height: auto;
+  margin: 0 auto;
+  image-rendering: auto;
+}
+
+.board-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--ink-dim);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+  margin: 10px 0 0;
+  font-size: 12px;
+}
+
+.facts dt {
+  color: var(--ink-dim);
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.match {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+}
+
+.headline {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.detail {
+  margin: -6px 0 0;
+  font-size: 13px;
+  color: var(--ink-dim);
+  overflow-wrap: anywhere;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+  font-size: 13px;
+  color: var(--ink-dim);
+}
+
+.fields label {
+  display: grid;
+  gap: 3px;
+}
+
+select,
+input[type="number"],
+button {
+  font: inherit;
+  color: var(--ink);
+  background: #111820;
+  border: 1px solid var(--panel-edge);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+button.primary {
+  border-color: var(--brass);
+  color: var(--brass);
+  font-weight: 600;
+}
+
+.buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.replay {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--ink-dim);
+}
+
+.replay input {
+  flex: 1;
+  accent-color: var(--brass);
+}
+
+.log {
+  max-height: 150px;
+  margin: 0;
+  padding: 8px 8px 8px 30px;
+  overflow-y: auto;
+  border-radius: 6px;
+  background: #111820;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.log:empty {
+  display: none;
+}
+
+.log .good {
+  color: var(--ok);
+}
+
+.log .bad {
+  color: var(--bad);
+}

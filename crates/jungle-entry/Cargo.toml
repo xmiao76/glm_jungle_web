@@ -1,0 +1,9 @@
+[package]
+name = "jungle-entry"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+jungle-core.workspace = true
+jungle-identity.workspace = true
+jungle-render.workspace = true

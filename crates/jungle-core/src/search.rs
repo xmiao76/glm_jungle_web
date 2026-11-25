@@ -1,17 +1,33 @@
+//! Iterative-deepening alpha-beta search for Jungle with a transposition table.
+//!
+//! A search depends only on what it is given: the position, the options and, when a time
+//! limit is set, the caller's clock. It reads no clock and no randomness of its own and
+//! starts from an empty table, so the same inputs always produce the same move.
 use crate::{
     evaluation::{enemy_adjacent, evaluate},
     position::*,
+    referee::{NO_CAPTURE_LIMIT, REPETITION_OCCURRENCES},
     tables::Tables,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::fmt;
+
 pub const WIN: f64 = 100000.0;
+/// A completed score at or beyond this bound proves a win, or a loss, for the side to move.
 pub const MATE: f64 = WIN - 64.0;
+/// Deepest iteration the search ever attempts.
+pub const MAX_DEPTH: u8 = 48;
+/// Default transposition table size as a power of two: 262,144 entries, about 6 MiB.
+pub const DEFAULT_TT_BITS: u32 = 18;
+/// Visited nodes between two looks at the clock while a time limit is set.
+const CLOCK_EVERY: u64 = 256;
 const EXACT: u8 = 0;
 const LOWER: u8 = 1;
 const UPPER: u8 = 2;
+const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Search features that can be switched off one at a time, for strength experiments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SearchConfig {
     pub aspiration: bool,
@@ -37,87 +53,128 @@ impl Default for SearchConfig {
         }
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+
+/// What ends a search early. Every limit is optional; the first one reached stops the
+/// search and the deepest completed iteration decides the move.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Limits {
+    /// Most positions the search may visit, the root included. `Some(0)` returns at once.
+    pub nodes: Option<u32>,
+    /// Deepest iteration allowed. `Some(0)` returns at once.
+    pub depth: Option<u8>,
+    /// Milliseconds of the caller's clock the whole search may take.
+    pub time_ms: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SearchOptions {
-    pub time_limit_ms: f64,
-    pub max_depth: Option<i32>,
-    pub history_keys: Vec<HashPair>,
+    pub limits: Limits,
+    /// Seeds the tie-breaks between equally ordered root moves.
+    pub seed: u32,
+    /// Zobrist key of every position played so far, the current one included. The search
+    /// scores a move that repeats a position for the third time as a draw.
+    pub history: Vec<u64>,
+    /// Plies without a capture already played in the game.
+    pub quiet_plies: u32,
     pub config: SearchConfig,
 }
-impl Default for SearchOptions {
-    fn default() -> Self {
-        Self {
-            time_limit_ms: 1500.0,
-            max_depth: None,
-            history_keys: Vec::new(),
-            config: SearchConfig::default(),
-        }
-    }
+
+/// A result the completed search proved, so more search cannot change the outcome.
+///
+/// The serde derives on this type and on [`SearchResult`] serve the standalone worker,
+/// which exchanges results with the shell as JSON.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Proof {
+    Win,
+    Loss,
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchResult {
+    /// The move to play. `None` only when the position has no legal move.
     #[serde(rename = "move")]
     pub best_move: Option<Move>,
+    /// Score of the move for the side to move.
     pub score: f64,
+    /// Deepest iteration that completed; 0 when only static ordering was possible.
     pub depth: i32,
+    /// Positions visited, the root included.
     pub nodes: u64,
+    /// Nodes per second; 0 when no clock was supplied.
     pub nps: f64,
+    /// Milliseconds spent; 0 when no clock was supplied.
     pub elapsed_ms: f64,
+    pub proven: Option<Proof>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchError {
+    InvalidLimits,
+}
+impl fmt::Display for SearchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Search limits are invalid: a time limit must be finite and not negative")
+    }
+}
+
+/// Why a search stopped before finishing an iteration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    Budget,
+    Time,
+}
+type SearchValue = Result<f64, Stop>;
 
 #[derive(Clone, Copy)]
 struct Entry {
-    hi: i32,
-    lo: i32,
-    depth: i8,
-    flag: u8,
+    key: u64,
     score: f64,
     mv: i32,
+    depth: i8,
+    flag: u8,
 }
-impl Default for Entry {
-    fn default() -> Self {
-        Self {
-            hi: 0,
-            lo: 0,
-            depth: -1,
-            flag: 0,
-            score: 0.0,
-            mv: -1,
-        }
-    }
+impl Entry {
+    const EMPTY: Self = Self {
+        key: 0,
+        score: 0.0,
+        mv: -1,
+        depth: -1,
+        flag: EXACT,
+    };
 }
+
+/// Direct-mapped table of positions searched deeper than the ones replacing them.
 pub struct Transposition {
     entries: Vec<Entry>,
+    shift: u32,
 }
 impl Transposition {
     pub fn new(bits: u32) -> Self {
+        let bits = bits.clamp(10, 24);
         Self {
-            entries: vec![Entry::default(); 1 << bits.clamp(10, 22)],
+            entries: vec![Entry::EMPTY; 1usize << bits],
+            shift: 64 - bits,
         }
     }
-    // Preserve JS's floating multiplication followed by ToInt32, including its rounding.
-    fn index(&self, h: HashPair) -> usize {
-        ((h.hi ^ ((h.lo as f64 * 2654435761.0) as i64 as i32)) as u32 as usize)
-            & (self.entries.len() - 1)
+    #[inline]
+    fn slot(&self, key: u64) -> usize {
+        (key.wrapping_mul(MIX) >> self.shift) as usize
     }
-    fn lookup(&self, h: HashPair) -> Option<Entry> {
-        let e = self.entries[self.index(h)];
-        if e.depth >= 0 && e.hi == h.hi && e.lo == h.lo {
-            Some(e)
-        } else {
-            None
-        }
+    fn lookup(&self, key: u64) -> Option<Entry> {
+        let entry = self.entries[self.slot(key)];
+        (entry.depth >= 0 && entry.key == key).then_some(entry)
     }
-    fn store(&mut self, h: HashPair, depth: i32, flag: u8, score: f64, mv: i32) {
-        let i = self.index(h);
-        if self.entries[i].depth as i32 > depth {
+    fn store(&mut self, key: u64, depth: i32, flag: u8, score: f64, mv: i32) {
+        let slot = self.slot(key);
+        if self.entries[slot].depth as i32 > depth {
             return;
         }
-        self.entries[i] = Entry {
-            hi: h.hi,
-            lo: h.lo,
+        self.entries[slot] = Entry {
+            key,
             depth: depth as i8,
             flag,
             score,
@@ -125,7 +182,7 @@ impl Transposition {
         };
     }
     pub fn clear(&mut self) {
-        self.entries.fill(Entry::default())
+        self.entries.fill(Entry::EMPTY);
     }
 }
 pub fn score_to_tt(score: f64, ply: i32) -> f64 {
@@ -146,13 +203,14 @@ pub fn score_from_tt(score: f64, ply: i32) -> f64 {
         score
     }
 }
+
 pub struct Engine {
     pub tables: Tables,
     pub tt: Transposition,
 }
 impl Default for Engine {
     fn default() -> Self {
-        Self::new(21)
+        Self::new(DEFAULT_TT_BITS)
     }
 }
 impl Engine {
@@ -162,166 +220,235 @@ impl Engine {
             tt: Transposition::new(bits),
         }
     }
+    /// Searches `position` for the side to move.
+    ///
+    /// `clock` returns milliseconds and is only read while a time limit is set.
+    /// `on_iteration` receives the result of every iteration that completes.
     pub fn search(
         &mut self,
-        pieces: &[[u8; 4]],
-        side: u8,
+        position: &Position,
         opts: &SearchOptions,
         clock: &mut dyn FnMut() -> f64,
-        iteration: &mut dyn FnMut(&SearchResult),
-    ) -> Result<SearchResult, String> {
-        if !opts.time_limit_ms.is_finite()
-            || opts.time_limit_ms < 0.0
-            || opts.max_depth.is_some_and(|d| !(1..=56).contains(&d))
-        {
-            return Err("Invalid search time or depth".into());
+        on_iteration: &mut dyn FnMut(&SearchResult),
+    ) -> Result<SearchResult, SearchError> {
+        let limits = opts.limits;
+        if limits.time_ms.is_some_and(|ms| !ms.is_finite() || ms < 0.0) {
+            return Err(SearchError::InvalidLimits);
         }
-        let pos = Position::from_pieces(pieces, side, &self.tables)?;
+        self.tt.clear();
+        let side = position.side;
         let mut root_moves = [0; 80];
-        let n = pos.generate(&mut root_moves, side, &self.tables, false);
-        if n == 0 {
+        let count = position.generate(&mut root_moves, side, &self.tables, false);
+        if count == 0 {
             return Ok(SearchResult::default());
         }
-        if n == 1 {
-            return Ok(SearchResult {
-                best_move: Some(Move::decode(root_moves[0])),
-                depth: 1,
-                nodes: 1,
-                ..Default::default()
-            });
-        }
-        let start = clock();
+        let root_moves = &mut root_moves[..count];
         let mut s = Searcher {
-            pos,
+            pos: position.clone(),
             t: &self.tables,
             tt: &mut self.tt,
-            clock,
-            start,
-            limit: opts.time_limit_ms,
+            clock: None,
+            start: 0.0,
+            time_ms: limits.time_ms,
+            max_nodes: limits.nodes.map(u64::from),
             nodes: 0,
-            cfg: opts.config.clone(),
+            cfg: opts.config,
             killers: [-1; 128],
             history: vec![0; 8192],
             counter: vec![-1; 16384],
-            rep: HashMap::new(),
+            path: Vec::with_capacity(160),
+            played: played_positions(&opts.history),
+            draws: 0,
+            rng: seed_stream(opts.seed, position.hash.key()),
         };
-        for h in &opts.history_keys {
-            *s.rep.entry(h.key()).or_default() += 1;
+        if limits.time_ms.is_some() {
+            s.clock = Some(clock);
+            s.start = s.clock.as_mut().expect("clock just stored")();
         }
-        s.order(&mut root_moves[..n], 0, -1, -1, false);
+        s.path
+            .push((position.hash.key(), opts.quiet_plies.min(NO_CAPTURE_LIMIT)));
+        s.order(root_moves, 0, -1, -1, false);
+        // The fallback is the best move by static ordering; it is returned when no
+        // iteration completes, for example at a budget of one node.
         let mut result = SearchResult {
             best_move: Some(Move::decode(root_moves[0])),
+            score: evaluate(&s.pos, side, s.t),
             ..Default::default()
         };
-        let mut times: Vec<f64> = Vec::new();
+        if count == 1 {
+            // One legal move: more search cannot change it.
+            result.depth = 1;
+            result.nodes = 1;
+            return Ok(result);
+        }
         let mut previous: Option<f64> = None;
-        for depth in 1..=opts.max_depth.unwrap_or(56) {
-            if depth > 1 {
-                let elapsed = (s.clock)() - start;
-                if elapsed > opts.time_limit_ms * 0.85 {
-                    break;
-                }
-                if let Some(&last) = times.last() {
-                    let growth = if times.len() >= 2 {
-                        (last / times[times.len() - 2].max(1e-6)).clamp(1.5, 5.0)
-                    } else {
-                        3.0
-                    };
-                    if elapsed + last * growth > opts.time_limit_ms {
-                        break;
-                    }
-                }
-            }
-            let t0 = (s.clock)();
+        for depth in 1..=limits.depth.unwrap_or(MAX_DEPTH) as i32 {
             let found =
                 if s.cfg.aspiration && depth >= 4 && previous.is_some_and(|v| v.abs() < MATE) {
-                    let prev = previous.unwrap();
+                    let previous = previous.unwrap_or(0.0);
                     let mut delta = 2500.0;
-                    let mut alpha = prev - delta;
-                    let mut beta = prev + delta;
+                    let mut alpha = previous - delta;
+                    let mut beta = previous + delta;
                     loop {
                         match s.root(depth, alpha, beta) {
-                            Err(e) => break Err(e),
-                            Ok((mv, score)) => {
-                                if score <= alpha && alpha > f64::NEG_INFINITY {
-                                    alpha = score - delta;
-                                    delta *= 2.0;
-                                } else if score >= beta && beta < f64::INFINITY {
-                                    beta = score + delta;
-                                    delta *= 2.0;
-                                } else {
-                                    break Ok((mv, score));
-                                }
+                            Err(stop) => break Err(stop),
+                            Ok((_, score)) if score <= alpha && alpha > f64::NEG_INFINITY => {
+                                alpha = score - delta;
+                                delta *= 2.0;
                             }
+                            Ok((_, score)) if score >= beta && beta < f64::INFINITY => {
+                                beta = score + delta;
+                                delta *= 2.0;
+                            }
+                            Ok(found) => break Ok(found),
                         }
                     }
                 } else {
                     s.root(depth, f64::NEG_INFINITY, f64::INFINITY)
                 };
+            // A stopped iteration is discarded: the move comes from the deepest completed one.
             let Ok((mv, score)) = found else { break };
-            times.push((s.clock)() - t0);
+            result.best_move = Some(Move::decode(mv));
+            result.score = score;
+            result.depth = depth;
+            result = s.timed(result);
+            on_iteration(&result);
             previous = Some(score);
-            let elapsed = (s.clock)() - start;
-            result = SearchResult {
-                best_move: Some(Move::decode(mv)),
-                score,
-                depth,
-                nodes: s.nodes,
-                nps: s.nodes as f64 / (elapsed / 1000.0).max(1e-9),
-                elapsed_ms: elapsed,
-            };
-            iteration(&result);
+            if score >= MATE {
+                result.proven = Some(Proof::Win);
+                break;
+            }
+            if score <= -MATE {
+                result.proven = Some(Proof::Loss);
+                break;
+            }
         }
-        result.elapsed_ms = (s.clock)() - start;
-        result.nodes = s.nodes;
-        result.nps = s.nodes as f64 / (result.elapsed_ms / 1000.0).max(1e-9);
-        Ok(result)
+        Ok(s.timed(result))
     }
 }
-#[derive(Debug)]
-struct Timeout;
-type SearchValue = Result<f64, Timeout>;
+/// Counts the positions in `history`, returning `(key, occurrences)` sorted by key.
+fn played_positions(history: &[u64]) -> Vec<(u64, u16)> {
+    let mut keys = history.to_vec();
+    keys.sort_unstable();
+    let mut played: Vec<(u64, u16)> = Vec::with_capacity(keys.len());
+    for key in keys {
+        match played.last_mut() {
+            Some((last, count)) if *last == key => *count += 1,
+            _ => played.push((key, 1)),
+        }
+    }
+    played
+}
+/// Mixing step of splitmix64: every call returns a well-spread 64-bit value.
+fn mix(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+fn seed_stream(seed: u32, position: u64) -> u64 {
+    mix(seed as u64 ^ position.rotate_left(32)).wrapping_add(0x9E37_79B9_7F4A_7C15)
+}
+
 struct Searcher<'a> {
     pos: Position,
     t: &'a Tables,
     tt: &'a mut Transposition,
-    clock: &'a mut dyn FnMut() -> f64,
+    clock: Option<&'a mut dyn FnMut() -> f64>,
     start: f64,
-    limit: f64,
+    time_ms: Option<f64>,
+    max_nodes: Option<u64>,
     nodes: u64,
     cfg: SearchConfig,
     killers: [i32; 128],
     history: Vec<i32>,
     counter: Vec<i32>,
-    rep: HashMap<u64, u16>,
-}
-fn hk(side: u8, piece: u8, d: usize) -> usize {
-    ((side as usize) << 11) | ((piece as usize) << 7) | d
-}
-fn ck(side: u8, mv: i32) -> usize {
-    (((side - 1) as usize) << 13) | (from(mv) << 7) | to(mv)
+    /// Zobrist key and quiet-ply count of every position on the current line, the root first.
+    path: Vec<(u64, u32)>,
+    /// `(key, occurrences)` of every position played in the game, sorted by key.
+    played: Vec<(u64, u16)>,
+    /// How many draw scores the search has returned so far.
+    draws: u64,
+    rng: u64,
 }
 impl Searcher<'_> {
-    fn tick(&mut self) -> Result<(), Timeout> {
-        self.nodes += 1;
-        if (self.nodes <= 64 || self.nodes.is_multiple_of(16))
-            && (self.clock)() - self.start > self.limit
-        {
-            Err(Timeout)
-        } else {
-            Ok(())
+    /// Counts a visited position and stops when a limit is reached.
+    #[inline]
+    fn tick(&mut self) -> Result<(), Stop> {
+        if self.max_nodes.is_some_and(|max| self.nodes >= max) {
+            return Err(Stop::Budget);
         }
+        self.nodes += 1;
+        if let (Some(limit), Some(clock)) = (self.time_ms, self.clock.as_mut())
+            && (self.nodes <= 16 || self.nodes.is_multiple_of(CLOCK_EVERY))
+            && clock() - self.start >= limit
+        {
+            return Err(Stop::Time);
+        }
+        Ok(())
+    }
+    fn elapsed(&mut self) -> f64 {
+        match self.clock.as_mut() {
+            Some(clock) => clock() - self.start,
+            None => 0.0,
+        }
+    }
+    /// Fills in node count and timing.
+    fn timed(&mut self, mut result: SearchResult) -> SearchResult {
+        result.nodes = self.nodes;
+        result.elapsed_ms = self.elapsed();
+        result.nps = if result.elapsed_ms > 0.0 {
+            result.nodes as f64 / (result.elapsed_ms / 1000.0)
+        } else {
+            0.0
+        };
+        result
+    }
+    fn quiet(&self) -> u32 {
+        self.path.last().map_or(0, |&(_, quiet)| quiet)
+    }
+    /// Times a position with `key` has already occurred, in the game and on this line.
+    #[inline]
+    fn played_count(&self, key: u64) -> u32 {
+        self.played
+            .binary_search_by(|&(played, _)| played.cmp(&key))
+            .map_or(0, |index| self.played[index].1 as u32)
+    }
+    /// True when the current position ends the game as a draw under the v2 rules.
+    #[inline]
+    fn is_draw(&mut self) -> bool {
+        if self.quiet() >= NO_CAPTURE_LIMIT {
+            self.draws += 1;
+            return true;
+        }
+        let key = self.pos.hash.key();
+        // Recurrences still needed on the line before the current position.
+        let needed = (REPETITION_OCCURRENCES - 1).saturating_sub(self.played_count(key));
+        if needed == 0 {
+            self.draws += 1;
+            return true;
+        }
+        let line = &self.path[..self.path.len() - 1];
+        // The same position with the same side to move recurs only every four plies.
+        if line.len() < 4 * needed as usize {
+            return false;
+        }
+        let found = line.iter().filter(|&&(played, _)| played == key).count();
+        let draw = found >= needed as usize;
+        self.draws += u64::from(draw);
+        draw
     }
     fn push(&mut self, mv: i32) {
+        let quiet = if cap(mv) != 0 { 0 } else { self.quiet() + 1 };
         self.pos.make(mv, self.t);
-        *self.rep.entry(self.pos.hash.key()).or_default() += 1;
+        self.path.push((self.pos.hash.key(), quiet));
     }
     fn pop(&mut self, mv: i32) {
-        let key = self.pos.hash.key();
-        if let Some(n) = self.rep.get_mut(&key) {
-            *n -= 1;
-        }
+        self.path.pop();
         self.pos.undo(mv, self.t);
+    }
+    fn next_random(&mut self) -> u64 {
+        self.rng = self.rng.wrapping_add(MIX);
+        mix(self.rng)
     }
     fn killer(&self, mv: i32, ply: usize) -> bool {
         ply < 64 && (self.killers[ply * 2] == mv & 4095 || self.killers[ply * 2 + 1] == mv & 4095)
@@ -342,7 +469,7 @@ impl Searcher<'_> {
             self.counter[ck(other(self.pos.side), prev)] = ft
         }
     }
-    fn order(&self, moves: &mut [i32], ply: usize, tt: i32, prev: i32, noisy: bool) {
+    fn order(&mut self, moves: &mut [i32], ply: usize, tt: i32, prev: i32, noisy: bool) {
         let mut scores = [0; 80];
         let side = self.pos.side;
         let enemy = other(side) as usize;
@@ -351,6 +478,9 @@ impl Searcher<'_> {
         } else {
             -1
         };
+        // At the root a seeded jitter breaks ties between otherwise equal moves, so the
+        // seed varies the choice without overriding anything the heuristics prefer.
+        let jitter = u32::from(ply == 0 && !noisy) * 7;
         for (i, &m) in moves.iter().enumerate() {
             let f = from(m);
             let d = to(m);
@@ -380,6 +510,9 @@ impl Searcher<'_> {
                     v += self.history[hk(side, pt(code as u8), d)].min(79000);
                     v += (self.t.manhattan[enemy][f] - self.t.manhattan[enemy][d]) * 5;
                 }
+                if jitter != 0 {
+                    v += (self.next_random() % u64::from(jitter)) as i32;
+                }
             }
             scores[i] = v;
         }
@@ -396,10 +529,11 @@ impl Searcher<'_> {
             scores[j] = score;
         }
     }
-    fn root(&mut self, depth: i32, mut alpha: f64, beta: f64) -> Result<(i32, f64), Timeout> {
+    fn root(&mut self, depth: i32, mut alpha: f64, beta: f64) -> Result<(i32, f64), Stop> {
+        self.tick()?;
         let mut moves = [0; 80];
         let n = self.pos.generate(&mut moves, self.pos.side, self.t, false);
-        let tt = self.tt.lookup(self.pos.hash).map_or(-1, |e| e.mv);
+        let tt = self.tt.lookup(self.pos.hash.key()).map_or(-1, |e| e.mv);
         self.order(&mut moves[..n], 0, tt, -1, false);
         let original = alpha;
         let mut best = f64::NEG_INFINITY;
@@ -433,7 +567,7 @@ impl Searcher<'_> {
             EXACT
         };
         self.tt.store(
-            self.pos.hash,
+            self.pos.hash.key(),
             depth,
             flag,
             score_to_tt(best, 0),
@@ -459,7 +593,7 @@ impl Searcher<'_> {
                 -WIN - (64 - ply) as f64
             });
         }
-        if self.rep.get(&self.pos.hash.key()).copied().unwrap_or(0) >= 2 {
+        if self.is_draw() {
             return Ok(0.0);
         }
         if ply >= 56 {
@@ -473,8 +607,9 @@ impl Searcher<'_> {
         if depth <= 0 {
             return self.quiesce(alpha, beta, 0);
         }
+        let key = self.pos.hash.key();
         let mut tt_move = -1;
-        if let Some(e) = self.tt.lookup(self.pos.hash) {
+        if let Some(e) = self.tt.lookup(key) {
             tt_move = e.mv;
             let score = score_from_tt(e.score, ply as i32);
             if e.depth as i32 >= depth {
@@ -536,6 +671,7 @@ impl Searcher<'_> {
         } else {
             None
         };
+        let draws_before = self.draws;
         for (i, &mv) in moves[..n].iter().enumerate() {
             let captured = cap(mv);
             let dest = to(mv);
@@ -601,20 +737,19 @@ impl Searcher<'_> {
                 break;
             }
         }
-        let flag = if best <= original {
-            UPPER
-        } else if best >= beta {
-            LOWER
-        } else {
-            EXACT
-        };
-        self.tt.store(
-            self.pos.hash,
-            depth,
-            flag,
-            score_to_tt(best, ply as i32),
-            best_move,
-        );
+        // A value that depended on a draw on this line is only valid on this line, so it
+        // stays out of the table.
+        if self.draws == draws_before {
+            let flag = if best <= original {
+                UPPER
+            } else if best >= beta {
+                LOWER
+            } else {
+                EXACT
+            };
+            self.tt
+                .store(key, depth, flag, score_to_tt(best, ply as i32), best_move);
+        }
         Ok(best)
     }
     fn quiesce(&mut self, mut alpha: f64, beta: f64, qply: usize) -> SearchValue {
@@ -661,4 +796,10 @@ impl Searcher<'_> {
         }
         Ok(alpha)
     }
+}
+fn hk(side: u8, piece: u8, d: usize) -> usize {
+    ((side as usize) << 11) | ((piece as usize) << 7) | d
+}
+fn ck(side: u8, mv: i32) -> usize {
+    (((side - 1) as usize) << 13) | (from(mv) << 7) | to(mv)
 }

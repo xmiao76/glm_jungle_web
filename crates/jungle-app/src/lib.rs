@@ -174,7 +174,7 @@ impl App {
         }
         self.sequence += 1;
         let id = format!("search_{}", self.sequence);
-        let mut req = serde_json::to_value(g.search_options()).unwrap();
+        let mut req = serde_json::to_value(g.search_options(&self.tables)).unwrap();
         req["id"] = id.clone().into();
         req["pieces"] = serde_json::to_value(g.position.pieces()).unwrap();
         req["sideToMove"] = g.position.side.into();

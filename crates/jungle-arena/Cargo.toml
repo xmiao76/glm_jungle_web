@@ -1,0 +1,12 @@
+[package]
+name = "jungle-arena"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+jungle-entry.workspace = true
+jungle-render.workspace = true
+wit-bindgen.workspace = true

@@ -9,7 +9,7 @@
     ],
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "jsx": "react-jsx",
+    "allowJs": true,
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
@@ -25,8 +25,8 @@
   },
   "include": [
     "src",
-    "reference",
     "tests",
+    "tools",
     "vite.config.ts",
     "vitest.config.ts"
   ]

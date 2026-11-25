@@ -1,0 +1,8 @@
+[package]
+name = "jungle-render"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+# Only for the canonical terrain of the board.
+jungle-core.workspace = true
