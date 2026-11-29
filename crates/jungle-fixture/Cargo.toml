@@ -1,0 +1,12 @@
+[package]
+name = "jungle-fixture"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+jungle-identity.workspace = true
+jungle-render.workspace = true
+wit-bindgen.workspace = true

@@ -2,13 +2,28 @@
 name = "jungle-worker"
 version.workspace = true
 edition.workspace = true
+
 [lib]
 crate-type = ["cdylib", "rlib"]
+
 [dependencies]
+# The request's limits are the search's own type.
 jungle-core.workspace = true
+# The worker is the Arena entrant's match adapter behind messages, so it needs their types.
+jungle-entry = { workspace = true, features = ["serde"] }
 wasm-bindgen.workspace = true
 js-sys.workspace = true
-web-sys = { workspace = true, features = ["DedicatedWorkerGlobalScope", "MessageEvent", "Performance"] }
-serde.workspace = true
-serde_json.workspace = true
+web-sys = { workspace = true, features = [
+  "DedicatedWorkerGlobalScope",
+  "WorkerGlobalScope",
+  "Performance",
+  "MessageEvent",
+  "console",
+] }
 serde-wasm-bindgen.workspace = true
+# The ruling a test reads, and the message types it is written with.
+serde.workspace = true
+
+[dev-dependencies]
+# Tests build positions piece by piece.
+jungle-render.workspace = true

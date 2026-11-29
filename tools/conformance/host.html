@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Jungle conformance host</title>
+    <link rel="stylesheet" href="./host.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>Jungle conformance host</h1>
+        <p>
+          Each seat is one instance of a WebAssembly component that is given nothing but
+          <code>display</code>. The boards below are the frames the components present;
+          this host owns the position with its own referee.
+        </p>
+      </div>
+      <p class="notice" id="notice">Loading the list of prepared components…</p>
+    </header>
+
+    <main class="stage" id="stage" hidden>
+      <article class="board" data-board="red">
+        <header class="board-head">
+          <span class="seat-tag red">Red</span>
+          <select id="pick-red" aria-label="Component playing Red"></select>
+        </header>
+        <div class="screen"><canvas width="448" height="576" role="img" aria-label="Board drawn by the Red seat"></canvas></div>
+        <p class="board-foot">
+          <label><input type="checkbox" class="flip" /> Flip board</label>
+          <span class="count"></span>
+        </p>
+        <dl class="facts"></dl>
+      </article>
+
+      <section class="match" aria-live="polite">
+        <p class="headline" id="headline">No match yet</p>
+        <p class="detail" id="detail"></p>
+        <div class="fields">
+          <label>
+            Node budget
+            <select id="budget">
+              <option value="1000">1,000</option>
+              <option value="5000">5,000</option>
+              <option value="20000" selected>20,000</option>
+              <option value="100000">100,000</option>
+              <option value="500000">500,000</option>
+            </select>
+          </label>
+          <label>
+            Level
+            <select id="level">
+              <option value="easy">Easy</option>
+              <option value="medium" selected>Medium</option>
+              <option value="hard">Hard</option>
+            </select>
+          </label>
+          <label>Seed <input id="seed" type="number" min="0" max="4294967295" value="20261120" /></label>
+          <label>
+            Speed
+            <select id="speed">
+              <option value="slow">Slow</option>
+              <option value="brisk" selected>Brisk</option>
+              <option value="instant">Instant</option>
+            </select>
+          </label>
+        </div>
+        <div class="buttons">
+          <button type="button" class="primary" id="new-match">New match</button>
+          <button type="button" id="play" disabled>Play</button>
+          <button type="button" id="step" disabled>Step</button>
+        </div>
+        <label class="replay">
+          Replay <input id="seek" type="range" min="0" max="0" value="0" disabled />
+        </label>
+        <ol class="log" id="log"></ol>
+      </section>
+
+      <article class="board" data-board="blue">
+        <header class="board-head">
+          <span class="seat-tag blue">Blue</span>
+          <select id="pick-blue" aria-label="Component playing Blue"></select>
+        </header>
+        <div class="screen"><canvas width="448" height="576" role="img" aria-label="Board drawn by the Blue seat"></canvas></div>
+        <p class="board-foot">
+          <label><input type="checkbox" class="flip" /> Flip board</label>
+          <span class="count"></span>
+        </p>
+        <dl class="facts"></dl>
+      </article>
+    </main>
+
+    <script type="module" src="./host.js"></script>
+  </body>
+</html>

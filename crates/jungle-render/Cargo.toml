@@ -1,0 +1,13 @@
+[package]
+name = "jungle-render"
+version.workspace = true
+edition.workspace = true
+
+# Only for the canonical terrain of the board.
+[dependencies]
+jungle-core.workspace = true
+# Only for hosts that send a position as JSON (the `serde` feature).
+serde = { workspace = true, optional = true }
+
+[features]
+serde = ["dep:serde"]

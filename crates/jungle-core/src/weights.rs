@@ -1,7 +1,36 @@
-// Evaluation weights preserved from engine v1.1.
-use serde::{Deserialize, Serialize};
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
+//! Evaluation weights. The defaults started as the duel-proven set of engine v1.1 and
+//! have since been tuned in paired duels at the Arena's node budgets (see
+//! `docs/strength-results.md`).
+//!
+//! Every weight name is listed once, in [`with_weights`]. The lookup by name and the name
+//! table are generated from that list; a test checks that the list covers the struct.
+
+/// Calls `$apply` with `$args` followed by every weight name. A macro cannot expand to
+/// struct fields, so the struct itself is written out below.
+macro_rules! with_weights {
+    ($apply:ident $(, $args:tt)*) => {
+        $apply!($($args,)*
+            value_rat, value_cat, value_dog, value_wolf, value_leopard, value_tiger,
+            value_lion, value_elephant, adv_w_rat, adv_w_cat, adv_w_dog, adv_w_wolf,
+            adv_w_leopard, adv_w_tiger, adv_w_lion, adv_w_elephant, trap_control_cat,
+            trap_control_dog, trap_control_wolf, trap_control_leopard, trap_control_tiger,
+            trap_control_lion, home_defense_cat, home_defense_dog, rat_water,
+            rat_water_adjacent, ele_water_adjacent, center_file, den_threat, den_defense,
+            mobility, rat_ele, race_w, race_max_mat, pst_phase_max, trap_danger_near,
+            trap_danger_safe, material_scale, adv_spread, max_den_dist)
+    };
+}
+macro_rules! weight_names {
+    ($($name:ident),* $(,)?) => { &[$(stringify!($name)),*] };
+}
+macro_rules! weight_field {
+    ($weights:ident, $key:ident, $($name:ident),* $(,)?) => {
+        match $key { $(stringify!($name) => Some(&mut $weights.$name),)* _ => None }
+    };
+}
+
+/// The evaluation weights, by name. Every field is a finite number.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Weights {
     pub value_rat: f64,
     pub value_cat: f64,
@@ -44,6 +73,28 @@ pub struct Weights {
     pub adv_spread: f64,
     pub max_den_dist: f64,
 }
+impl Weights {
+    /// Every weight name, in the order the struct declares them.
+    pub const NAMES: &'static [&'static str] = with_weights!(weight_names);
+
+    /// The value of the weight called `key`; 0.0 for an unknown name.
+    pub fn get(&self, key: &str) -> f64 {
+        self.clone().field(key).copied().unwrap_or(0.0)
+    }
+    /// Sets the weight called `key`. Returns `false` for an unknown name.
+    pub fn set(&mut self, key: &str, value: f64) -> bool {
+        match self.field(key) {
+            Some(weight) => {
+                *weight = value;
+                true
+            }
+            None => false,
+        }
+    }
+    fn field(&mut self, key: &str) -> Option<&mut f64> {
+        with_weights!(weight_field, self, key)
+    }
+}
 impl Default for Weights {
     fn default() -> Self {
         Self {
@@ -62,7 +113,7 @@ impl Default for Weights {
             adv_w_leopard: 3.0,
             adv_w_tiger: 3.0,
             adv_w_lion: 3.0,
-            adv_w_elephant: 1.0,
+            adv_w_elephant: 2.0,
             trap_control_cat: 4.0,
             trap_control_dog: 4.0,
             trap_control_wolf: 4.0,
@@ -78,7 +129,7 @@ impl Default for Weights {
             den_threat: 8.0,
             den_defense: 6.0,
             mobility: 1.0,
-            rat_ele: 80.0,
+            rat_ele: 40.0,
             race_w: 25.0,
             race_max_mat: 3200.0,
             pst_phase_max: 1.25,
@@ -90,50 +141,61 @@ impl Default for Weights {
         }
     }
 }
-impl Weights {
-    pub fn get(&self, key: &str) -> f64 {
-        match key {
-            "value_rat" => self.value_rat,
-            "value_cat" => self.value_cat,
-            "value_dog" => self.value_dog,
-            "value_wolf" => self.value_wolf,
-            "value_leopard" => self.value_leopard,
-            "value_tiger" => self.value_tiger,
-            "value_lion" => self.value_lion,
-            "value_elephant" => self.value_elephant,
-            "adv_w_rat" => self.adv_w_rat,
-            "adv_w_cat" => self.adv_w_cat,
-            "adv_w_dog" => self.adv_w_dog,
-            "adv_w_wolf" => self.adv_w_wolf,
-            "adv_w_leopard" => self.adv_w_leopard,
-            "adv_w_tiger" => self.adv_w_tiger,
-            "adv_w_lion" => self.adv_w_lion,
-            "adv_w_elephant" => self.adv_w_elephant,
-            "trap_control_cat" => self.trap_control_cat,
-            "trap_control_dog" => self.trap_control_dog,
-            "trap_control_wolf" => self.trap_control_wolf,
-            "trap_control_leopard" => self.trap_control_leopard,
-            "trap_control_tiger" => self.trap_control_tiger,
-            "trap_control_lion" => self.trap_control_lion,
-            "home_defense_cat" => self.home_defense_cat,
-            "home_defense_dog" => self.home_defense_dog,
-            "rat_water" => self.rat_water,
-            "rat_water_adjacent" => self.rat_water_adjacent,
-            "ele_water_adjacent" => self.ele_water_adjacent,
-            "center_file" => self.center_file,
-            "den_threat" => self.den_threat,
-            "den_defense" => self.den_defense,
-            "mobility" => self.mobility,
-            "rat_ele" => self.rat_ele,
-            "race_w" => self.race_w,
-            "race_max_mat" => self.race_max_mat,
-            "pst_phase_max" => self.pst_phase_max,
-            "trap_danger_near" => self.trap_danger_near,
-            "trap_danger_safe" => self.trap_danger_safe,
-            "material_scale" => self.material_scale,
-            "adv_spread" => self.adv_spread,
-            "max_den_dist" => self.max_den_dist,
-            _ => 0.0,
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_name_list_covers_exactly_the_struct() {
+        // Every field is an f64, so the struct's size counts its fields.
+        let fields = std::mem::size_of::<Weights>() / std::mem::size_of::<f64>();
+        assert_eq!(fields, Weights::NAMES.len());
+        let mut seen = std::collections::HashSet::new();
+        for name in Weights::NAMES {
+            assert!(seen.insert(*name), "duplicate weight name {name}");
+        }
+    }
+
+    #[test]
+    fn every_weight_can_be_read_and_set_by_name() {
+        let mut weights = Weights::default();
+        for name in Weights::NAMES {
+            let before = weights.get(name);
+            assert!(weights.set(name, before + 7.0), "{name} is settable");
+            assert_eq!(weights.get(name), before + 7.0);
+        }
+        assert_ne!(weights, Weights::default());
+    }
+
+    #[test]
+    fn setting_one_weight_leaves_the_others_alone() {
+        let mut weights = Weights::default();
+        assert!(weights.set("den_threat", 99.0));
+        for name in Weights::NAMES {
+            let expected = if *name == "den_threat" {
+                99.0
+            } else {
+                Weights::default().get(name)
+            };
+            assert_eq!(weights.get(name), expected, "{name}");
+        }
+        assert_eq!(weights.den_threat, 99.0);
+    }
+
+    #[test]
+    fn unknown_names_change_nothing() {
+        let mut weights = Weights::default();
+        assert!(!weights.set("den_threats", 1.0));
+        assert!(!weights.set("", 1.0));
+        assert_eq!(weights.get("den_threats"), 0.0);
+        assert_eq!(weights, Weights::default());
+    }
+
+    #[test]
+    fn the_defaults_are_finite() {
+        for name in Weights::NAMES {
+            assert!(Weights::default().get(name).is_finite(), "{name}");
         }
     }
 }

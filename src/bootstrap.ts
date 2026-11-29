@@ -1,23 +1,126 @@
-import init, { start_app } from "../generated/app/app.js";
-import workerUrl from "./workerBootstrap.ts?worker&url";
+/**
+ * Starts the game. The page loads the game's WebAssembly and hands it the few things a
+ * page does better than WebAssembly: the loading screen, the engine's Web Worker, file
+ * downloads and the clipboard. The other side of that hand-over is
+ * `crates/jungle-app/src/bridge.rs`.
+ */
 import "./styles.css";
+import init, { start_app } from "../generated/app/app.js";
+import appWasmUrl from "../generated/app/app_bg.wasm?url";
+import arenaWasmUrl from "../generated/components/arena.wasm?url";
+import { createEngineWorker } from "@engine-worker";
+import { keepBackdropPainted } from "./backdrop";
+import { bytesAt, messageOf } from "./bytes";
+
+const loader = document.querySelector<HTMLElement>("#loader");
+const backdrop = document.querySelector<HTMLCanvasElement>("#backdrop");
+const stageLine = document.querySelector<HTMLElement>("#loader-stage");
+const fill = document.querySelector<HTMLElement>("#loader-fill");
+
+/** Tells the loading screen what the game is doing, and how far along it is. */
+function loaderStage(stage: string, fraction?: number): void {
+  if (stageLine) {
+    stageLine.textContent = stage;
+  }
+  if (fill && typeof fraction === "number") {
+    fill.style.width = `${Math.round(fraction * 100)}%`;
+  }
+}
+
+/** Lets the loading screen go: the game's first screen is on the page. */
+function loaderDone(): void {
+  loaderStage("Ready", 1);
+  loader?.classList.add("is-done");
+}
+
+/** Offers bytes to the visitor as a file with that name. */
+function save(bytes: Uint8Array<ArrayBuffer>, name: string): void {
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/wasm" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.rel = "noopener";
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // The download reads the file for a while after the click.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/**
+ * Puts text on the clipboard, and says whether it is there. Where the browser does not
+ * let a page do that, which a page opened from the file system may find, the text is
+ * offered in a prompt to copy from by hand, and the answer is that it was not copied.
+ */
+async function copy(text: string, report: (copied: boolean) => void): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    report(true);
+  } catch {
+    window.prompt("Copy this SHA-256:", text);
+    report(false);
+  }
+}
+
+/**
+ * Says on the loading screen that the game cannot start: its WebAssembly did not load,
+ * or this browser cannot run it. The way out depends on where the page was opened.
+ */
+function loaderFailed(error: unknown): void {
+  const fromFileSystem = document.location.protocol === "file:";
+  const section = document.createElement("section");
+  section.className = "loader__failure";
+  section.setAttribute("role", "alert");
+  const heading = document.createElement("h1");
+  heading.textContent = "Jungle could not start";
+  const advice = document.createElement("p");
+  advice.textContent = fromFileSystem
+    ? "Open release/index.html: it has the whole game in one file."
+    : "The game's files are not all where the page expects them. Build the site again with npm run build.";
+  const cause = document.createElement("pre");
+  cause.textContent = messageOf(error);
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.className = "button button--primary";
+  retry.textContent = "Try again";
+  retry.addEventListener("click", () => location.reload());
+  section.append(heading, advice, cause, retry);
+  loader?.classList.remove("is-done");
+  loader?.replaceChildren(section);
+}
 
 try {
-  await init();
-  start_app("root", workerUrl);
+  // The backdrop is no part of the game: should it fail, the page keeps its plain colour,
+  // and the reason is on the console for whoever looks into it.
+  if (backdrop) {
+    try {
+      keepBackdropPainted(backdrop);
+    } catch (error) {
+      console.error(`The page could not draw its backdrop: ${messageOf(error)}.`);
+    }
+  }
+  if (typeof WebAssembly !== "object") {
+    throw new Error("This browser cannot run WebAssembly.");
+  }
+  loaderStage("Loading the game", 0.12);
+  await init({ module_or_path: await bytesAt(appWasmUrl) });
+  loaderStage("Drawing the board", 0.36);
+  // The palette is the renderer's own, and the browser's chrome takes its darkest colour.
+  const themeColor = document.createElement("meta");
+  themeColor.name = "theme-color";
+  themeColor.content = getComputedStyle(document.documentElement).getPropertyValue("--banner").trim();
+  document.head.append(themeColor);
+  start_app("root", {
+    loaderStage,
+    loaderDone,
+    createWorker: createEngineWorker,
+    arenaBytes(done: (bytes: Uint8Array) => void, failed: (message: string) => void): void {
+      bytesAt(arenaWasmUrl).then(done, (error: unknown) => failed(messageOf(error)));
+    },
+    save,
+    copy,
+  });
 } catch (error) {
-  const root = document.getElementById("root")!;
-  root.replaceChildren();
-  const panel = document.createElement("section");
-  panel.className = "startup-error";
-  const title = document.createElement("h1");
-  title.textContent = "Jungle could not start";
-  const details = document.createElement("p");
-  details.textContent = `Start the included localhost launcher and open its URL. If the problem persists, extract the complete release ZIP again. ${error instanceof Error ? error.message : String(error)}`;
-  const retry = document.createElement("button");
-  retry.className = "menu-btn";
-  retry.textContent = "Retry";
-  retry.addEventListener("click", () => location.reload());
-  panel.append(title, details, retry);
-  root.append(panel);
+  loaderFailed(error);
 }

@@ -1,2 +1,11 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# These files are embedded byte-for-byte (the rules profile is digest-gated), so they
+# must keep LF line endings in every checkout.
+rules/*.json text eol=lf
+wit/*.wit text eol=lf
+
+# The palette stylesheet is compared with what the renderer emits, so it keeps its
+# bytes in every checkout.
+src/palette.css text eol=lf

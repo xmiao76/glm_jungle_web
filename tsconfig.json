@@ -9,7 +9,7 @@
     ],
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "jsx": "react-jsx",
+    "allowJs": true,
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
@@ -21,12 +21,18 @@
     "types": [
       "vite/client",
       "node"
-    ]
+    ],
+    "paths": {
+      // Either way of starting the engine worker has the same shape.
+      "@engine-worker": [
+        "./src/engineWorker.url.ts"
+      ]
+    }
   },
   "include": [
     "src",
-    "reference",
     "tests",
+    "tools",
     "vite.config.ts",
     "vitest.config.ts"
   ]

@@ -1,0 +1,19 @@
+[package]
+name = "jungle-bench"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+jungle-core.workspace = true
+jungle-identity.workspace = true
+
+[features]
+# Adds the `baseline` command, which plays the v2.0.0 engine from git history. Off by
+# default because it fetches from GitHub.
+baseline = ["dep:baseline-core"]
+
+[dependencies.baseline-core]
+package = "jungle-core"
+git = "https://github.com/xmiao76/glm_jungle_web.git"
+rev = "845d8f7"
+optional = true

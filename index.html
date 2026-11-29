@@ -2,24 +2,37 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-    <meta name="description" content="Jungle (Dou Shou Qi) board game with a built-in AI — play in your browser." />
-    <title>Jungle — Play vs AI</title>
-    <style>
-      html, body {
-        margin: 0;
-        padding: 0;
-        background: #181c26;
-        color: #e8eaf0;
-        font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
-        overflow: hidden;
-        height: 100%;
-      }
-      #root { height: 100%; }
-      * { box-sizing: border-box; }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="Jungle (Dou Shou Qi): play the board game against its built-in engine in your browser, or watch two engines play."
+    />
+    <title>Jungle — play against the engine</title>
   </head>
   <body>
+    <!--
+      The night the game sits in, drawn once by `src/backdrop.ts` from the palette. Until
+      then, and beneath it, is the page's plain colour.
+    -->
+    <canvas id="backdrop" aria-hidden="true"></canvas>
+    <!--
+      The loading screen is on the page before any script runs, so there is never a
+      blank page. `src/bootstrap.ts` moves its bar along and lets it go.
+    -->
+    <div id="loader" class="loader" role="status" aria-live="polite">
+      <div class="loader__card">
+        <p class="loader__eyebrow">Dou Shou Qi</p>
+        <p class="loader__logo">Jungle</p>
+        <p id="loader-stage" class="loader__stage">Loading the game…</p>
+        <div class="loader__track">
+          <div id="loader-fill" class="loader__fill"></div>
+        </div>
+      </div>
+    </div>
+    <noscript>
+      <p class="noscript">Jungle needs JavaScript to run. Turn it on and load the page again.</p>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src/bootstrap.ts"></script>
   </body>

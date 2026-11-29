@@ -1,0 +1,16 @@
+[package]
+name = "jungle-entry"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+jungle-core.workspace = true
+jungle-identity.workspace = true
+jungle-render.workspace = true
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+
+[features]
+# Message types for hosts that talk JSON, such as the standalone engine worker.
+# The Arena component leaves this off.
+serde = ["dep:serde", "dep:serde_json", "jungle-render/serde"]

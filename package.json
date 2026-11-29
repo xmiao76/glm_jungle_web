@@ -1,37 +1,33 @@
 {
   "name": "jungle-web",
   "private": true,
-  "version": "2.0.0",
+  "version": "3.0.0",
   "type": "module",
   "scripts": {
     "dev": "node tools/dev.mjs",
     "typecheck": "tsc --noEmit",
-    "build": "node tools/wasm-build.mjs && tsc --noEmit && vite build && node tools/release.mjs manifest",
+    "build": "node tools/components.mjs && node tools/wasm-build.mjs && tsc --noEmit && vite build",
     "preview": "node tools/serve.mjs --root dist",
-    "test": "node tools/wasm-build.mjs --worker-only && cargo test -p jungle-core && vitest run && node --test tests/release.test.mjs",
-    "test:watch": "vitest",
-    "bench": "tsx src/bench/benchmark.ts",
-    "duel:local": "tsx src/bench/duelLocal.ts",
-    "duel": "tsx src/bench/duel.ts",
-    "selfplay": "tsx src/bench/selfplay.ts",
-    "tune": "tsx src/bench/tune.ts",
-    "serve:dist": "node tools/serve.mjs --root dist",
+    "test": "node tools/components.mjs && cargo test --workspace && vitest run",
+    "test:e2e": "node tools/e2e/site.mjs",
+    "shots": "node tools/e2e/shots.mjs",
+    "bench": "cargo run --release -p jungle-bench --",
+    "duel": "cargo run --release -p jungle-bench -- duel",
     "build:wasm": "node tools/wasm-build.mjs",
-    "test:browser": "node tools/browserCheck.mjs",
-    "package": "node tools/release.mjs package"
+    "test:conformance": "node tools/conformance/run.mjs",
+    "test:host": "node tools/e2e/conformance-host.mjs",
+    "conformance": "node tools/conformance/run.mjs"
   },
   "devDependencies": {
+    "@bytecodealliance/jco-transpile": "0.24.0",
     "@types/node": "^22.10.0",
-    "@types/react": "^18.3.12",
-    "@types/react-dom": "^18.3.1",
+    "binaryen": "132.0.0",
+    "fflate": "^0.8.2",
     "playwright": "^1.62.1",
-    "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vite": "^6.0.0",
     "vitest": "^4.1.11",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "fflate": "^0.8.2"
+    "wrangler": "4.167.0"
   },
   "engines": {
     "node": ">=22"
