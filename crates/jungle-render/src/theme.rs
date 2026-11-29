@@ -141,6 +141,8 @@ impl Theme {
             ("capture", self.capture),
             ("banner", self.banner),
             ("ink", self.emblem),
+            ("emblem-line", self.emblem_line),
+            ("shadow", self.shadow),
         ]
     }
 }
@@ -179,6 +181,21 @@ mod tests {
         assert!(blue_dominates(theme.blue_light, theme.blue_dark));
         assert!(red_dominates(theme.den_red, theme.red_band));
         assert!(blue_dominates(theme.den_blue, theme.blue_band));
+    }
+
+    /// The page's stylesheet starts by loading `src/palette.css`, which this crate
+    /// writes with `cargo run -p jungle-render --bin palette`. A palette changed
+    /// without writing the file again would leave the page on the old colours, so the
+    /// test reads the file as the page does. Line endings are ignored: a checkout on
+    /// Windows may have converted them.
+    #[test]
+    fn the_page_stylesheet_carries_the_palette() {
+        let on_disk = include_str!("../../../src/palette.css").replace("\r\n", "\n");
+        assert_eq!(
+            on_disk,
+            Theme::lantern_jungle().css(),
+            "src/palette.css is out of date: run `cargo run -p jungle-render --bin palette`"
+        );
     }
 
     #[test]

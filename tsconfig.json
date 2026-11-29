@@ -21,7 +21,13 @@
     "types": [
       "vite/client",
       "node"
-    ]
+    ],
+    "paths": {
+      // Either way of starting the engine worker has the same shape.
+      "@engine-worker": [
+        "./src/engineWorker.url.ts"
+      ]
+    }
   },
   "include": [
     "src",

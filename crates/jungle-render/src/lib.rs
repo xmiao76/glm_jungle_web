@@ -17,6 +17,7 @@ pub use canvas::{Canvas, Rgba};
 pub use theme::Theme;
 
 use art::Sprites;
+use std::cell::RefCell;
 use jungle_core::position::TERRAIN;
 
 /// Side length of one square at the base scale, in pixels. The Arena frame is 7 by 9
@@ -33,6 +34,8 @@ pub const FRAME_HEIGHT: u32 = ROWS as u32 * CELL;
 pub const MAX_SCALE: u32 = 4;
 
 /// One of the two players. Red is the default first mover.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Side {
     #[default]
@@ -54,9 +57,49 @@ impl Side {
             Side::Blue => "BLUE",
         }
     }
+    /// The side the rules engine codes a position with.
+    pub fn of(code: u8) -> Self {
+        if code == jungle_core::BLUE {
+            Side::Blue
+        } else {
+            Side::Red
+        }
+    }
+    /// The rules engine's code for this side.
+    pub fn code(self) -> u8 {
+        match self {
+            Side::Red => jungle_core::RED,
+            Side::Blue => jungle_core::BLUE,
+        }
+    }
+    /// The other side.
+    pub fn other(self) -> Side {
+        match self {
+            Side::Red => Side::Blue,
+            Side::Blue => Side::Red,
+        }
+    }
+    /// The square of this side's den.
+    pub fn den(self) -> u8 {
+        match self {
+            Side::Red => DEN_RED,
+            Side::Blue => DEN_BLUE,
+        }
+    }
+}
+/// "Red" or "Blue", as a sentence spells it.
+impl std::fmt::Display for Side {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Side::Red => "Red",
+            Side::Blue => "Blue",
+        })
+    }
 }
 
 /// The eight animals, from lowest to highest rank.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Animal {
     Rat,
@@ -100,6 +143,16 @@ impl Animal {
         }
     }
 }
+/// The English name with a capital first letter, as a sentence spells it.
+impl std::fmt::Display for Animal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let label = self.label();
+        let mut name = String::with_capacity(label.len());
+        name.push_str(&label[..1]);
+        name.push_str(&label[1..].to_lowercase());
+        f.write_str(&name)
+    }
+}
 
 /// What kind of square a square is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,10 +169,28 @@ pub enum Terrain {
 }
 
 /// A piece on the board.
+// On the wire a piece is the Arena's `piece` record: `owner` and `kind`.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Piece {
+    #[cfg_attr(feature = "serde", serde(rename = "owner"))]
     pub side: Side,
+    #[cfg_attr(feature = "serde", serde(rename = "kind"))]
     pub animal: Animal,
+}
+impl Piece {
+    /// The piece the rules engine codes a square with; `None` for an empty square.
+    pub fn of(code: u8) -> Option<Piece> {
+        // Lazy on purpose: the animal of an empty square would not exist.
+        (code != 0).then(|| Piece {
+            side: Side::of(jungle_core::owner(code)),
+            animal: Animal::ALL[usize::from(jungle_core::pt(code) - 1)],
+        })
+    }
+    /// The rules engine's code for this piece, as [`jungle_core::Position`] stores it.
+    pub fn code(self) -> u8 {
+        self.animal.index() as u8 + 1 + (self.side.code() - 1) * 8
+    }
 }
 
 /// Why a match ended, using the wire reasons of the Arena contract.
@@ -188,6 +259,9 @@ pub struct Renderer {
     pub scale: u32,
     pub theme: Theme,
     pub sprites: Sprites,
+    /// The backdrop of the board for each way it can face, with the theme it was drawn
+    /// with. Drawn the first time it is asked for.
+    backdrop: RefCell<[Option<(Theme, Canvas)>; 2]>,
 }
 
 impl Renderer {
@@ -202,6 +276,7 @@ impl Renderer {
             scale,
             sprites: Sprites::render(&theme, scale),
             theme,
+            backdrop: RefCell::new([None, None]),
         }
     }
     pub fn width(&self) -> u32 {
@@ -214,6 +289,20 @@ impl Renderer {
     pub fn cell(&self) -> u32 {
         CELL * self.scale
     }
+    /// The board with nothing on it, facing the way `flipped` asks: its tiles, the
+    /// river's banks and the plants. No move changes it, so it is drawn once and kept.
+    pub fn backdrop(&self, flipped: bool) -> Canvas {
+        let mut kept = self.backdrop.borrow_mut();
+        match &mut kept[usize::from(flipped)] {
+            // Should the theme have been changed since, the backdrop is drawn again.
+            Some((theme, canvas)) if *theme == self.theme => canvas.clone(),
+            slot => {
+                let canvas = frame::backdrop(self, flipped);
+                *slot = Some((self.theme, canvas.clone()));
+                canvas
+            }
+        }
+    }
     /// Draws one frame as an opaque canvas.
     pub fn draw(&self, view: &FrameView<'_>) -> Canvas {
         frame::draw(self, view)
@@ -222,12 +311,14 @@ impl Renderer {
     pub fn draw_rgba(&self, view: &FrameView<'_>) -> Vec<u8> {
         self.draw(view).pixels
     }
-    /// The display cell a square occupies: itself, or `62 - square` when flipped.
+    /// The display cell a square occupies: itself, or `62 - square` when flipped. A
+    /// square that is not on the board comes out past the last cell either way, where
+    /// the canvas has nothing to draw on.
     pub fn display_cell(square: u8, flipped: bool) -> u8 {
-        if flipped {
-            (SQUARES - 1) - square
-        } else {
-            square
+        match square {
+            square if square >= SQUARES => SQUARES,
+            square if flipped => (SQUARES - 1) - square,
+            square => square,
         }
     }
     /// Top-left pixel of a display cell.
@@ -257,5 +348,34 @@ impl Renderer {
             5 => Terrain::Den { owner: Side::Red },
             _ => Terrain::Land,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jungle_core::{BLUE, RED};
+
+    #[test]
+    fn sides_and_pieces_convert_both_ways_with_the_rules_engine() {
+        assert_eq!(Side::of(BLUE), Side::Blue);
+        assert_eq!(Side::of(RED), Side::Red);
+        assert_eq!(Side::Blue.code(), BLUE);
+        assert_eq!(Side::Red.code(), RED);
+        assert_eq!(Side::Red.other(), Side::Blue);
+        assert_eq!(Side::Blue.other(), Side::Red);
+        assert_eq!((Side::Red.den(), Side::Blue.den()), (59, 3));
+        assert_eq!(Piece::of(0), None);
+        for code in 1..=16u8 {
+            let piece = Piece::of(code).expect("a piece");
+            assert_eq!(piece.code(), code, "round trip");
+            // The same piece the rules engine reads off the square.
+            assert_eq!(piece.side, Side::of(jungle_core::owner(code)));
+            assert_eq!(piece.animal.index() + 1, jungle_core::pt(code) as usize);
+        }
+        assert_eq!(Piece::of(1), Some(Piece { side: Side::Blue, animal: Animal::Rat }));
+        assert_eq!(Piece::of(8), Some(Piece { side: Side::Blue, animal: Animal::Elephant }));
+        assert_eq!(Piece::of(9), Some(Piece { side: Side::Red, animal: Animal::Rat }));
+        assert_eq!(Piece::of(16), Some(Piece { side: Side::Red, animal: Animal::Elephant }));
     }
 }

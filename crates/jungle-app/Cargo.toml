@@ -2,15 +2,53 @@
 name = "jungle-app"
 version.workspace = true
 edition.workspace = true
+
 [lib]
 crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 jungle-core.workspace = true
+# The shell talks to its engine worker in JSON, so it needs the message types.
+jungle-entry = { workspace = true, features = ["serde"] }
+jungle-identity.workspace = true
+jungle-render = { workspace = true, features = ["serde"] }
 wasm-bindgen.workspace = true
 js-sys.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 serde-wasm-bindgen.workspace = true
 yew = { version = "0.23", features = ["csr"] }
 gloo = "0.11"
-web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "CanvasRenderingContext2d", "CanvasGradient", "TextMetrics", "DomRect", "Worker", "WorkerOptions", "WorkerType", "MessageEvent", "ErrorEvent", "KeyboardEvent", "PointerEvent", "Performance", "Storage", "AudioContext", "AudioContextState", "OscillatorNode", "OscillatorType", "AudioParam", "GainNode", "AudioDestinationNode", "AudioNode"] }
+web-sys = { workspace = true, features = [
+  "Window",
+  "Document",
+  "Element",
+  "HtmlElement",
+  "HtmlCanvasElement",
+  "CanvasRenderingContext2d",
+  "ImageData",
+  "console",
+  "DomRect",
+  "Worker",
+  "MessageEvent",
+  "ErrorEvent",
+  "KeyboardEvent",
+  "PointerEvent",
+  "Performance",
+  "Storage",
+  "Event",
+  "EventTarget",
+  "CustomEvent",
+  "CustomEventInit",
+  "AudioContext",
+  "AudioContextState",
+  "AudioNode",
+  "AudioParam",
+  "AudioDestinationNode",
+  "AudioBuffer",
+  "AudioBufferSourceNode",
+  "BiquadFilterNode",
+  "BiquadFilterType",
+  "GainNode",
+  "OscillatorNode",
+  "OscillatorType",
+] }

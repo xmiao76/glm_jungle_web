@@ -5,12 +5,16 @@
 //! gets back an index into that list; it asks for a frame and gets back RGBA8 pixels.
 //! Nothing here reads a clock, so a node budget alone bounds every search and the same
 //! inputs always give the same answer.
-use jungle_core::position::{BLUE, RED, SQ};
+use jungle_core::position::SQ;
 use jungle_core::referee::Ply;
 use jungle_core::search::DEFAULT_TT_BITS;
-use jungle_core::{Engine, Limits, Match, Position, SearchConfig, SearchOptions, Tables};
-use jungle_render::{Animal, FrameView, Piece, Renderer, ResultBanner, Side};
+use jungle_core::{Engine, Limits, Match, Position, Proof, SearchConfig, SearchOptions, Tables};
+use jungle_render::{FrameView, Piece, Renderer, ResultBanner, Side};
 use std::fmt::Write as _;
+
+/// Messages for the hosts that talk JSON. Needs the `serde` feature.
+#[cfg(feature = "serde")]
+pub mod protocol;
 
 /// The renderer scale of the Arena frame: 448 by 576 pixels.
 const FRAME_SCALE: u32 = 1;
@@ -31,6 +35,8 @@ pub const EASY_SHARE: u32 = 16;
 pub const EASY_DEPTH: u8 = 2;
 
 /// A difficulty level, as the Arena names it.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
     Easy,
@@ -57,6 +63,8 @@ impl Default for Settings {
 }
 
 /// Life cycle of a match, as the wire reports it.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Status {
     #[default]
@@ -67,6 +75,8 @@ pub enum Status {
 }
 
 /// A position as the Arena hands it over.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
     pub rev: u32,
@@ -84,12 +94,12 @@ pub struct Snapshot {
 impl Snapshot {
     /// The wire view of a match the core referee adjudicates.
     pub fn of(game: &Match) -> Self {
-        let board = game.position.grid.map(piece_of).to_vec();
+        let board = game.position.grid.map(Piece::of).to_vec();
         Self {
             rev: game.rev,
             board,
-            first_side: side_of(game.first),
-            to_play: side_of(game.to_play()),
+            first_side: Side::of(game.first),
+            to_play: Side::of(game.to_play()),
             history: game.history.iter().map(|ply| (ply.src, ply.dst)).collect(),
             no_capture_plies: game.no_capture_plies,
             status: match game.phase {
@@ -98,7 +108,7 @@ impl Snapshot {
                 jungle_core::Phase::Drawn => Status::Drawn,
                 jungle_core::Phase::Forfeited => Status::Forfeited,
             },
-            winner: game.winner.map(side_of),
+            winner: game.winner.map(Side::of),
             reason: game
                 .reason
                 .map_or(String::new(), |reason| reason.as_str().to_owned()),
@@ -155,6 +165,47 @@ pub fn limits(level: Level, node_budget: u32) -> Limits {
     }
 }
 
+/// One request for a move.
+#[derive(Clone, Copy, Debug)]
+pub struct Ask<'a> {
+    pub state: &'a Snapshot,
+    /// The host's sorted legal list for the side to play.
+    pub legal: &'a [(u8, u8)],
+    pub limits: Limits,
+    pub seed: u32,
+    /// Whether the transposition table may keep what earlier, shallower requests
+    /// learned. A request that keeps it is not a pure function of its inputs, so only
+    /// a host that advances one depth at a time should ask for that.
+    pub keep_table: bool,
+}
+
+/// A move chosen for a request, and how it was found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Decision {
+    /// The chosen move's index in the legal list the host supplied.
+    pub index: u32,
+    /// Deepest iteration that completed; 0 when only static ordering was possible.
+    pub depth: i32,
+    /// Score of the move for the side to move.
+    pub score: f64,
+    /// Positions visited.
+    pub nodes: u64,
+    /// Milliseconds spent; 0 when no clock was given.
+    pub elapsed_ms: f64,
+    pub proven: Option<Proof>,
+}
+impl Decision {
+    /// The answer given when the position was not searched at all.
+    pub const UNSEARCHED: Decision = Decision {
+        index: 0,
+        depth: 0,
+        score: 0.0,
+        nodes: 0,
+        elapsed_ms: 0.0,
+        proven: None,
+    };
+}
+
 /// One entrant in one match. Every host keeps one per seat; nothing is shared between
 /// instances.
 pub struct Competitor {
@@ -183,40 +234,100 @@ impl Competitor {
         self.settings = settings;
         self.renderer = Some(Renderer::new(FRAME_SCALE));
     }
+    /// An entrant that searches but will never draw: no board art is prepared.
+    pub fn thinker(settings: Settings) -> Self {
+        Self {
+            settings,
+            ..Self::default()
+        }
+    }
     pub fn settings(&self) -> Settings {
         self.settings
     }
     /// Picks a move: the index of the chosen move in `legal`, the host's sorted list.
     pub fn choose_move(&mut self, state: &Snapshot, legal: &[(u8, u8)], node_budget: u32) -> u32 {
-        if legal.is_empty() {
-            return 0;
-        }
-        let fallback = fallback_index(state, legal);
-        let Some(position) = position_of(state, &self.engine.tables) else {
+        self.decide(
+            Ask {
+                state,
+                legal,
+                limits: limits(self.settings.difficulty, node_budget),
+                seed: self.settings.seed,
+                keep_table: false,
+            },
+            &mut || 0.0,
+            &mut |_| {},
+        )
+        .index
+    }
+    /// Answers one request for a move and reports how the move was found.
+    ///
+    /// `clock` returns milliseconds and is only read while `ask.limits.time_ms` is
+    /// set. `on_iteration` receives the decision of every iteration that completes.
+    pub fn decide(
+        &mut self,
+        ask: Ask<'_>,
+        clock: &mut dyn FnMut() -> f64,
+        on_iteration: &mut dyn FnMut(&Decision),
+    ) -> Decision {
+        let Ask {
+            state,
+            legal,
+            limits,
+            seed,
+            keep_table,
+        } = ask;
+        let fallback = Decision {
+            index: if legal.is_empty() {
+                0
+            } else {
+                fallback_index(state, legal)
+            },
+            ..Decision::UNSEARCHED
+        };
+        // Without a move to name, or on a board the rules cannot read, nothing is
+        // searched: the fallback stands.
+        let Some(position) = position_of(state, &self.engine.tables).filter(|_| !legal.is_empty()) else {
             return fallback;
         };
         let options = SearchOptions {
-            limits: limits(self.settings.difficulty, node_budget),
-            seed: self.settings.seed,
+            limits,
+            seed,
             history: history_keys(state, &position, &self.engine.tables),
             quiet_plies: state.no_capture_plies,
             config: SearchConfig::default(),
         };
-        self.fit_table(options.limits.nodes.unwrap_or(u32::MAX));
-        let Ok(result) = self
-            .engine
-            .search(&position, &options, &mut || 0.0, &mut |_| {})
-        else {
-            return fallback;
+        self.fit_table(limits.nodes.unwrap_or(u32::MAX));
+        // The index of the search's move in the host's list.
+        let index_of = |best: jungle_core::Move| {
+            let (src, dst) = best.squares();
+            legal
+                .iter()
+                .position(|&(s, d)| usize::from(s) == src && usize::from(d) == dst)
+                .map_or(fallback.index, |index| index as u32)
         };
-        let Some(best) = result.best_move else {
-            return fallback;
+        let tell = |result: &jungle_core::SearchResult| Decision {
+            index: result.best_move.map_or(fallback.index, index_of),
+            depth: result.depth,
+            score: result.score,
+            nodes: result.nodes,
+            elapsed_ms: result.elapsed_ms,
+            proven: result.proven,
         };
-        let (src, dst) = best.squares();
-        legal
-            .iter()
-            .position(|&(s, d)| usize::from(s) == src && usize::from(d) == dst)
-            .map_or(fallback, |index| index as u32)
+        let searched = if keep_table {
+            self.engine
+                .search_deeper(&position, &options, clock, &mut |step| {
+                    on_iteration(&tell(step))
+                })
+        } else {
+            self.engine
+                .search(&position, &options, clock, &mut |step| {
+                    on_iteration(&tell(step))
+                })
+        };
+        match searched {
+            Ok(result) if result.best_move.is_some() => tell(&result),
+            _ => fallback,
+        }
     }
     /// Draws one frame of 448 by 576 opaque RGBA8 pixels, top row first.
     pub fn render(&mut self, state: &Snapshot, flipped: bool, progress: u16) -> Vec<u8> {
@@ -251,22 +362,6 @@ impl Competitor {
     }
 }
 
-fn side_of(code: u8) -> Side {
-    if code == BLUE { Side::Blue } else { Side::Red }
-}
-fn code_of(side: Side) -> u8 {
-    match side {
-        Side::Red => RED,
-        Side::Blue => BLUE,
-    }
-}
-/// The wire piece for a core piece code; `None` for an empty square.
-fn piece_of(code: u8) -> Option<Piece> {
-    (code != 0).then(|| Piece {
-        side: side_of(jungle_core::owner(code)),
-        animal: Animal::ALL[(jungle_core::pt(code) - 1) as usize],
-    })
-}
 /// The core position of a snapshot, or `None` when its board is not a legal position.
 fn position_of(state: &Snapshot, tables: &Tables) -> Option<Position> {
     let mut pieces: jungle_core::Pieces = Vec::with_capacity(16);
@@ -274,13 +369,13 @@ fn position_of(state: &Snapshot, tables: &Tables) -> Option<Position> {
         if let Some(piece) = piece {
             pieces.push([
                 piece.animal.index() as u8 + 1,
-                code_of(piece.side),
+                piece.side.code(),
                 (square / 7) as u8,
                 (square % 7) as u8,
             ]);
         }
     }
-    Position::from_pieces(&pieces, code_of(state.to_play), tables).ok()
+    Position::from_pieces(&pieces, state.to_play.code(), tables).ok()
 }
 /// Zobrist keys of every position played so far, for the repetition rule. The history
 /// is replayed from the opening; if that fails, the current position is all the search
@@ -291,7 +386,7 @@ fn history_keys(state: &Snapshot, position: &Position, tables: &Tables) -> Vec<u
         .iter()
         .map(|&(src, dst)| Ply::new(src, dst))
         .collect();
-    Match::replay(code_of(state.first_side), &history, tables)
+    Match::replay(state.first_side.code(), &history, tables)
         .map_or_else(|_| vec![position.hash.key()], |game| game.keys().to_vec())
 }
 /// A move to play when the search cannot be trusted with the position: a capture if
@@ -357,6 +452,7 @@ pub fn describe(state: &Snapshot) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jungle_core::{BLUE, RED};
 
     #[test]
     fn the_table_grows_with_the_budget() {
@@ -375,39 +471,15 @@ mod tests {
     }
 
     #[test]
-    fn pieces_map_both_ways_between_the_wire_and_the_core() {
-        assert_eq!(piece_of(0), None);
-        assert_eq!(
-            piece_of(1),
-            Some(Piece {
-                side: Side::Blue,
-                animal: Animal::Rat
-            })
-        );
-        assert_eq!(
-            piece_of(8),
-            Some(Piece {
-                side: Side::Blue,
-                animal: Animal::Elephant
-            })
-        );
-        assert_eq!(
-            piece_of(9),
-            Some(Piece {
-                side: Side::Red,
-                animal: Animal::Rat
-            })
-        );
-        assert_eq!(
-            piece_of(16),
-            Some(Piece {
-                side: Side::Red,
-                animal: Animal::Elephant
-            })
-        );
-        assert_eq!(side_of(BLUE), Side::Blue);
-        assert_eq!(side_of(RED), Side::Red);
-        assert_eq!((code_of(Side::Blue), code_of(Side::Red)), (BLUE, RED));
+    fn the_wire_pieces_of_a_snapshot_match_the_codes_the_rules_engine_stores() {
+        let tables = Tables::default();
+        let game = Match::opening(RED, &tables);
+        for (square, piece) in Snapshot::of(&game).board.iter().enumerate() {
+            let stored = game.position.grid[square];
+            assert_eq!(piece.map(Piece::code), (stored != 0).then_some(stored));
+        }
+        assert_eq!(Snapshot::of(&game).first_side, Side::Red);
+        assert_eq!(Side::Red.code(), RED);
     }
 
     #[test]

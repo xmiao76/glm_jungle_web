@@ -442,9 +442,11 @@ dependencies = [
  "gloo",
  "js-sys",
  "jungle-core 3.0.0",
+ "jungle-entry",
+ "jungle-identity",
+ "jungle-render",
  "serde",
  "serde-wasm-bindgen",
- "serde_json",
  "wasm-bindgen",
  "web-sys",
  "yew",
@@ -492,6 +494,8 @@ dependencies = [
  "jungle-core 3.0.0",
  "jungle-identity",
  "jungle-render",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -512,6 +516,7 @@ name = "jungle-render"
 version = "3.0.0"
 dependencies = [
  "jungle-core 3.0.0",
+ "serde",
 ]
 
 [[package]]
@@ -520,9 +525,10 @@ version = "3.0.0"
 dependencies = [
  "js-sys",
  "jungle-core 3.0.0",
+ "jungle-entry",
+ "jungle-render",
  "serde",
  "serde-wasm-bindgen",
- "serde_json",
  "wasm-bindgen",
  "web-sys",
 ]

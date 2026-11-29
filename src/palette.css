@@ -1,0 +1,20 @@
+:root {
+  --land: #6fa357;
+  --land-dark: #588645;
+  --water: #3f87b9;
+  --water-deep: #28618f;
+  --bank: #e9d9a6;
+  --trap: #8f7042;
+  --brass: #e2b65f;
+  --brass-dark: #9a7127;
+  --red: #e6605a;
+  --red-dark: #8f1f1f;
+  --blue: #5f8cf0;
+  --blue-dark: #1f3a8c;
+  --selection: #ffd978;
+  --capture: #ff6b3d;
+  --banner: #14100d;
+  --ink: #fdf4e3;
+  --emblem-line: #2a1c18;
+  --shadow: #0c140f;
+}

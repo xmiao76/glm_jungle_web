@@ -3,8 +3,8 @@
 use jungle_core::position::NAMES;
 use jungle_core::referee::Ply;
 use jungle_core::tables::random32;
-use jungle_core::{BLUE, Match, RED, Tables};
-use jungle_entry::{Competitor, Level, Settings, Snapshot, Status};
+use jungle_core::{BLUE, Limits, Match, RED, Tables};
+use jungle_entry::{Ask, Competitor, Level, Settings, Snapshot, Status};
 use jungle_render::{Animal, FRAME_HEIGHT, FRAME_WIDTH, Piece, Reason, Side};
 
 const FRAME_BYTES: usize = FRAME_WIDTH as usize * FRAME_HEIGHT as usize * 4;
@@ -313,6 +313,145 @@ fn a_malformed_snapshot_never_traps_and_stays_inside_the_legal_list() {
     assert_eq!(entrant.choose_move(&sound, &[], 1_000), 0);
 }
 
+/// A history of `count` moves between squares from the whole range a byte can hold, so
+/// mostly off the board.
+fn stray_history(seed: &mut u32, count: u32) -> Vec<(u8, u8)> {
+    (0..count)
+        .map(|_| (random32(seed) as u8, random32(seed) as u8))
+        .collect()
+}
+
+#[test]
+fn nothing_the_wire_can_carry_makes_the_entrant_panic() {
+    // A trap in the component forfeits the game, and nothing catches a panic on the
+    // target it ships for: that target cannot unwind. So the entrant has to be total
+    // over everything the Arena's wire can carry. This sends what no referee ever
+    // would, on the native target, where a panic fails the test and a debug build makes
+    // every check. How many cases is `JUNGLE_TOTALITY_CASES` when it is set, for a long
+    // run before a release; otherwise a number that keeps the suite quick.
+    const USUAL_CASES: u32 = 1_500;
+    let cases = std::env::var("JUNGLE_TOTALITY_CASES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(USUAL_CASES);
+    let tables = Tables::default();
+    let mut entrant = Competitor::default();
+    entrant.init(settings(Level::Hard, 1));
+    let mut seed = 0x5eed_a12e_u32;
+    let pick = |seed: &mut u32, top: u32| random32(seed) % top;
+    let opening_moves = legal_of(&Match::opening(RED, &tables));
+    let mut swapped = opening_moves.clone();
+    for ply in swapped.iter_mut() {
+        *ply = (ply.1, ply.0);
+    }
+    for case in 0..cases {
+        // Half the positions were reached by legal moves; the other half are boards
+        // thrown together, of any length, with any pieces and too many of a side.
+        let mut state = if pick(&mut seed, 2) == 0 {
+            let mut game = Match::opening(if pick(&mut seed, 2) == 0 { RED } else { BLUE }, &tables);
+            let plies = pick(&mut seed, 70) as usize;
+            while game.is_playing() && game.history.len() < plies {
+                let legal = game.legal(&tables);
+                let next = legal[pick(&mut seed, legal.len() as u32) as usize];
+                game.commit(next, &tables).expect("a legal move");
+            }
+            Snapshot::of(&game)
+        } else {
+            Snapshot {
+                board: (0..pick(&mut seed, 70))
+                    .map(|_| {
+                        (pick(&mut seed, 4) != 0).then(|| Piece {
+                            side: Side::ALL[pick(&mut seed, 2) as usize],
+                            animal: Animal::ALL[pick(&mut seed, 8) as usize],
+                        })
+                    })
+                    .collect(),
+                ..Snapshot::default()
+            }
+        };
+        // Then whatever the wire allows goes into the other fields, each half the time:
+        // squares off the board in the history, counters at their ends, any status with
+        // any winner and any reason.
+        if pick(&mut seed, 2) == 0 {
+            let count = pick(&mut seed, 12);
+            state.history = stray_history(&mut seed, count);
+        }
+        if pick(&mut seed, 2) == 0 {
+            state.first_side = Side::ALL[pick(&mut seed, 2) as usize];
+        }
+        if pick(&mut seed, 2) == 0 {
+            state.to_play = Side::ALL[pick(&mut seed, 2) as usize];
+        }
+        if pick(&mut seed, 2) == 0 {
+            state.no_capture_plies = [0, 1, 99, 100, 101, u32::MAX][pick(&mut seed, 6) as usize];
+        }
+        if pick(&mut seed, 2) == 0 {
+            state.rev = [0, 1, 999, u32::MAX][pick(&mut seed, 4) as usize];
+        }
+        if pick(&mut seed, 2) == 0 {
+            state.status = [Status::Playing, Status::Won, Status::Drawn, Status::Forfeited][pick(&mut seed, 4) as usize];
+        }
+        if pick(&mut seed, 2) == 0 {
+            state.winner = match pick(&mut seed, 3) {
+                0 => None,
+                1 => Some(Side::Red),
+                _ => Some(Side::Blue),
+            };
+        }
+        if pick(&mut seed, 2) == 0 {
+            state.reason = ["", "den", "no-capture", "threefold", "something new"][pick(&mut seed, 5) as usize].to_owned();
+        }
+        // The host's legal list, which need not match the position: none, another
+        // position's, in the wrong order, with its squares exchanged, off the board,
+        // repeated, or one move only.
+        let legal: Vec<(u8, u8)> = match pick(&mut seed, 7) {
+            0 => Vec::new(),
+            1 => opening_moves.clone(),
+            2 => opening_moves.iter().rev().copied().collect(),
+            3 => swapped.clone(),
+            4 => {
+                let count = pick(&mut seed, 12);
+                stray_history(&mut seed, count)
+            }
+            5 => vec![(255, 255); pick(&mut seed, 40) as usize],
+            _ => vec![(42, 35)],
+        };
+        let level = [Level::Easy, Level::Medium, Level::Hard][pick(&mut seed, 3) as usize];
+        let budget = [0, 1, 50, 2_000, 2_000, 20_000, 2_000, 2_000][pick(&mut seed, 8) as usize];
+        let index = entrant
+            .decide(
+                Ask {
+                    state: &state,
+                    legal: &legal,
+                    limits: jungle_entry::limits(level, budget),
+                    seed: pick(&mut seed, 1_000),
+                    keep_table: false,
+                },
+                &mut || 0.0,
+                &mut |_| {},
+            )
+            .index;
+        // What went wrong is said with the case that went wrong, and only then.
+        let what = || {
+            format!("case {case} of {cases}, {level:?} at {budget} nodes, legal {legal:?}, state {state:?}")
+        };
+        if legal.is_empty() {
+            assert_eq!(index, 0, "{}", what());
+        } else {
+            assert!((index as usize) < legal.len(), "{}: index {index}", what());
+        }
+        let flipped = pick(&mut seed, 2) == 0;
+        let progress = [0, 1, 500, 999, 1000, 1001, u16::MAX][pick(&mut seed, 7) as usize];
+        let frame = entrant.render(&state, flipped, progress);
+        assert_eq!(frame.len(), ARENA_FRAME_BYTES, "{}", what());
+        assert!(
+            frame.chunks_exact(4).all(|pixel| pixel[3] == 255),
+            "{}: a pixel one can see through",
+            what()
+        );
+    }
+}
+
 #[test]
 fn with_an_unusable_board_the_fallback_takes_a_capture() {
     let tables = Tables::default();
@@ -341,6 +480,35 @@ fn with_an_unusable_board_the_fallback_takes_a_capture() {
     // With the board usable the engine also takes a free piece.
     let index = entrant.choose_move(&sound, &legal, 5_000);
     assert_eq!(legal[index as usize], (51, 52));
+}
+
+#[test]
+fn an_empty_legal_list_is_answered_at_once_with_the_first_index() {
+    let tables = Tables::default();
+    let opening = Match::opening(RED, &tables);
+    let state = Snapshot::of(&opening);
+    let mut entrant = Competitor::default();
+    entrant.init(settings(Level::Hard, 1));
+    // A host that offers no move gets the first index, and no search is spent on it:
+    // there is no move the search could name.
+    assert_eq!(entrant.choose_move(&state, &[], 1_000_000), 0);
+    let decision = entrant.decide(
+        Ask {
+            state: &state,
+            legal: &[],
+            limits: Limits {
+                nodes: Some(1_000_000),
+                depth: None,
+                time_ms: None,
+            },
+            seed: 1,
+            keep_table: false,
+        },
+        &mut || 0.0,
+        &mut |_| panic!("nothing is searched"),
+    );
+    assert_eq!(decision.index, 0);
+    assert_eq!((decision.depth, decision.nodes), (0, 0));
 }
 
 #[test]
@@ -481,4 +649,161 @@ fn the_engine_sees_the_repetition_history_of_the_snapshot() {
     };
     let index = entrant.choose_move(&blank, &legal, 20_000);
     assert!((index as usize) < legal.len());
+}
+
+#[test]
+fn a_decision_reports_how_the_move_was_found() {
+    let tables = Tables::default();
+    let mut entrant = Competitor::default();
+    entrant.init(settings(Level::Hard, 5));
+    let state = Snapshot::of(&Match::opening(RED, &tables));
+    let legal = legal_of(&Match::opening(RED, &tables));
+    let ask = jungle_entry::Ask {
+        state: &state,
+        legal: &legal,
+        limits: jungle_core::Limits {
+            nodes: Some(20_000),
+            depth: None,
+            time_ms: None,
+        },
+        seed: 5,
+        keep_table: false,
+    };
+    let mut completed = Vec::new();
+    let decision = entrant.decide(ask, &mut || 0.0, &mut |step| completed.push(step.depth));
+    assert!((decision.index as usize) < legal.len());
+    assert!(decision.depth >= 4, "depth {}", decision.depth);
+    assert!(decision.nodes > 0 && decision.nodes <= 20_000);
+    assert_eq!(decision.elapsed_ms, 0.0, "no clock was given");
+    assert_eq!(decision.proven, None);
+    // Every completed iteration was reported, in order.
+    assert_eq!(completed, (1..=decision.depth).collect::<Vec<i32>>());
+    // The same request answered twice agrees, as the Arena's choose-move does.
+    let again = entrant.decide(ask, &mut || 0.0, &mut |_| {});
+    assert_eq!(again, decision);
+}
+
+#[test]
+fn a_decision_stops_at_the_deadline_of_the_callers_clock() {
+    let tables = Tables::default();
+    let mut entrant = Competitor::default();
+    entrant.init(settings(Level::Hard, 1));
+    let state = Snapshot::of(&Match::opening(RED, &tables));
+    let legal = legal_of(&Match::opening(RED, &tables));
+    // Every look at the clock advances it by 5 ms: a 400 ms limit ends after 80 looks.
+    let mut now = 0.0;
+    let mut clock = || {
+        now += 5.0;
+        now
+    };
+    let ask = jungle_entry::Ask {
+        state: &state,
+        legal: &legal,
+        limits: jungle_core::Limits {
+            nodes: None,
+            depth: None,
+            time_ms: Some(400.0),
+        },
+        seed: 1,
+        keep_table: false,
+    };
+    let mut completed = Vec::new();
+    let decision = entrant.decide(ask, &mut clock, &mut |step| completed.push(step.depth));
+    // The last iteration in progress is cut off at the deadline and discarded.
+    assert!(now <= 400.0 + 2.0 * 5.0, "the clock was read {now} ms in");
+    assert!(decision.depth >= 2, "shallow iterations complete: depth {}", decision.depth);
+    assert_eq!(decision.depth, *completed.last().expect("iterations were reported"));
+    assert!((decision.index as usize) < legal.len());
+    assert!(decision.elapsed_ms >= 400.0, "the whole budget is used");
+}
+
+#[test]
+fn a_search_can_be_advanced_one_depth_at_a_time_on_a_kept_table() {
+    let tables = Tables::default();
+    let mut stepped = Competitor::default();
+    stepped.init(settings(Level::Hard, 3));
+    let mut whole = Competitor::default();
+    whole.init(settings(Level::Hard, 3));
+    let state = Snapshot::of(&Match::opening(RED, &tables));
+    let legal = legal_of(&Match::opening(RED, &tables));
+    let mut decision = None;
+    for depth in 1..=6u8 {
+        let ask = jungle_entry::Ask {
+            state: &state,
+            legal: &legal,
+            limits: jungle_core::Limits {
+                nodes: Some(400_000),
+                depth: Some(depth),
+                time_ms: None,
+            },
+            seed: 3,
+            keep_table: depth > 1,
+        };
+        let step = stepped.decide(ask, &mut || 0.0, &mut |_| {});
+        assert_eq!(step.depth, i32::from(depth), "depth {depth} completes");
+        assert!(step.nodes <= 400_000);
+        decision = Some(step);
+    }
+    let decision = decision.unwrap();
+    let single = whole.decide(
+        jungle_entry::Ask {
+            state: &state,
+            legal: &legal,
+            limits: jungle_core::Limits {
+                nodes: Some(2_000_000),
+                depth: Some(6),
+                time_ms: None,
+            },
+            seed: 3,
+            keep_table: false,
+        },
+        &mut || 0.0,
+        &mut |_| {},
+    );
+    assert_eq!(single.depth, 6);
+    assert_eq!(decision.index, single.index, "both reach the same move at depth 6");
+    assert!((decision.score - single.score).abs() < 1e-9);
+}
+
+#[test]
+fn a_depth_cap_and_a_node_cap_bind_a_decision() {
+    let tables = Tables::default();
+    let mut entrant = Competitor::default();
+    entrant.init(settings(Level::Hard, 1));
+    let state = Snapshot::of(&Match::opening(RED, &tables));
+    let legal = legal_of(&Match::opening(RED, &tables));
+    let capped = entrant.decide(
+        jungle_entry::Ask {
+            state: &state,
+            legal: &legal,
+            limits: jungle_core::Limits {
+                nodes: Some(1_000_000),
+                depth: Some(2),
+                time_ms: None,
+            },
+            seed: 1,
+            keep_table: false,
+        },
+        &mut || 0.0,
+        &mut |_| {},
+    );
+    assert_eq!(capped.depth, 2);
+    let starved = entrant.decide(
+        jungle_entry::Ask {
+            state: &state,
+            legal: &legal,
+            limits: jungle_core::Limits {
+                nodes: Some(3),
+                depth: Some(9),
+                time_ms: None,
+            },
+            seed: 1,
+            keep_table: false,
+        },
+        &mut || 0.0,
+        &mut |_| {},
+    );
+    assert_eq!(starved.depth, 0, "too few nodes for any iteration");
+    assert!(starved.nodes <= 3);
+    assert!((starved.index as usize) < legal.len(), "still a legal answer");
 }

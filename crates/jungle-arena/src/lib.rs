@@ -4,6 +4,12 @@
 //! instance is one seat of one match: all state lives in thread-locals, which are
 //! private to the instance.
 //!
+//! A panic in here is a trap, and a trap costs the game: the WebAssembly target this is
+//! built for cannot unwind, so nothing catches one, whatever a profile says. What stands
+//! between a bug and a forfeit is the adapter being total over everything a host can
+//! send. That is tested where a panic fails the test, on the native target, with the
+//! checks that only debug builds make switched on.
+//!
 //! Layout wit-bindgen 0.61 generates for this world: imports live under
 //! `crate::<namespace>::<package>::<interface>`, exports under `crate::exports::...`.
 wit_bindgen::generate!({
@@ -18,14 +24,9 @@ use crate::jungle::arena::display;
 use jungle_entry::Status;
 use jungle_render::{FRAME_HEIGHT, FRAME_WIDTH, Side as BoardSide};
 use std::cell::RefCell;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
-/// The colour shown before any frame was drawn, should the very first one fail.
-const BLANK: [u8; 4] = [0x2a, 0x24, 0x1c, 0xff];
 
 thread_local! {
     static ENTRANT: RefCell<jungle_entry::Competitor> = RefCell::new(jungle_entry::Competitor::default());
-    static LAST_FRAME: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
 struct Arena;
@@ -68,49 +69,27 @@ impl crate::exports::jungle::arena::game::Guest for Arena {
     ) -> u32 {
         let state = entry_snapshot(state);
         let legal: Vec<(u8, u8)> = legal.iter().map(|ply| (ply.src, ply.dst)).collect();
-        // A trap in here forfeits the game. Should anything go wrong, the first move of
-        // the list is still a legal answer.
+        // The adapter keeps its answers inside the list it is given; the bound makes
+        // sure of it whoever calls, as an index outside the list forfeits the game.
         let last = legal.len().saturating_sub(1) as u32;
         let chosen = ENTRANT.with(|entrant| {
-            let mut entrant = entrant.borrow_mut();
-            catch_unwind(AssertUnwindSafe(|| {
-                entrant.choose_move(&state, &legal, node_budget)
-            }))
-            .unwrap_or(0)
+            entrant
+                .borrow_mut()
+                .choose_move(&state, &legal, node_budget)
         });
         chosen.min(last)
     }
 
     fn render(state: Snapshot, flipped: bool, progress: u16) {
-        let drawn = ENTRANT.with(|entrant| {
-            let mut entrant = entrant.borrow_mut();
+        let frame = ENTRANT.with(|entrant| {
             let state = entry_snapshot(state);
-            catch_unwind(AssertUnwindSafe(|| {
-                entrant.render(&state, flipped, progress)
-            }))
+            entrant.borrow_mut().render(&state, flipped, progress)
         });
-        let frame = match drawn {
-            Ok(frame) => {
-                LAST_FRAME.with(|last| *last.borrow_mut() = frame.clone());
-                frame
-            }
-            // A bad frame only costs this board a resync; repeat the last good one.
-            Err(_) => LAST_FRAME.with(|last| {
-                let mut last = last.borrow_mut();
-                if last.len() != FRAME_BYTES {
-                    *last = BLANK.repeat(FRAME_BYTES / 4);
-                }
-                last.clone()
-            }),
-        };
         display::present(FRAME_WIDTH as u16, FRAME_HEIGHT as u16, &frame);
     }
 }
 
 export!(Arena);
-
-/// Bytes in one 448 by 576 RGBA8 frame.
-const FRAME_BYTES: usize = FRAME_WIDTH as usize * FRAME_HEIGHT as usize * 4;
 
 fn board_side(side: Side) -> BoardSide {
     match side {

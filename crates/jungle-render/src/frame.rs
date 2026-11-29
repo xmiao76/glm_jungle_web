@@ -15,6 +15,18 @@ fn travel(progress: u16) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
+/// Whether a square is on the board. A host can name one that is not; nothing that is
+/// not on the board is shown anywhere.
+fn on_board(square: u8) -> bool {
+    square < SQUARES
+}
+
+/// The move that led to the position, if both of its squares are on the board.
+fn last_move_on_board(view: &FrameView<'_>) -> Option<(u8, u8)> {
+    view.last_move
+        .filter(|&(src, dst)| on_board(src) && on_board(dst))
+}
+
 /// Top-left corner of a display cell on the logical 64-pixel grid.
 fn cell_logical(cell: u8) -> (f32, f32) {
     (
@@ -29,7 +41,7 @@ fn travel_offset(view: &FrameView<'_>) -> Option<(f32, f32)> {
     if view.progress >= 1000 {
         return None;
     }
-    let (src, dst) = view.last_move?;
+    let (src, dst) = last_move_on_board(view)?;
     let (sx, sy) = cell_logical(Renderer::display_cell(src, view.flipped));
     let (dx, dy) = cell_logical(Renderer::display_cell(dst, view.flipped));
     let t = travel(view.progress);
@@ -38,26 +50,39 @@ fn travel_offset(view: &FrameView<'_>) -> Option<(f32, f32)> {
     Some(((sx - dx) * (1.0 - t), (sy - dy) * (1.0 - t) - lift))
 }
 
-/// Draws one frame. The result is fully opaque.
-pub fn draw(renderer: &Renderer, view: &FrameView<'_>) -> Canvas {
+/// The board with nothing on it: its tiles, the river's banks and the plants. Fully
+/// opaque, and the same however the game goes, which is why the renderer keeps it.
+pub fn backdrop(renderer: &Renderer, flipped: bool) -> Canvas {
     let scale = renderer.scale;
     let theme = &renderer.theme;
     let mut canvas = Canvas::filled(renderer.width(), renderer.height(), theme.land_a);
     let sprites = &renderer.sprites;
 
     for square in 0..SQUARES {
-        let cell = Renderer::display_cell(square, view.flipped);
+        let cell = Renderer::display_cell(square, flipped);
         // The checker follows the square, so the pattern turns with the board.
         let parity = (square / COLS + square % COLS) % 2 == 1;
         let (x, y) = renderer.cell_origin(cell);
         canvas.blit(sprites.tile(Renderer::terrain(square), parity), x, y);
     }
 
+    let mut pen = Pen::new(&mut canvas, scale, theme);
+    draw_banks(&mut pen, flipped);
+    draw_flora(&mut pen, flipped);
+    canvas
+}
+
+/// Draws one frame: the backdrop of the board as it faces, then whatever the position
+/// puts on it. The result is fully opaque.
+pub fn draw(renderer: &Renderer, view: &FrameView<'_>) -> Canvas {
+    let scale = renderer.scale;
+    let theme = &renderer.theme;
+    let mut canvas = renderer.backdrop(view.flipped);
+    let sprites = &renderer.sprites;
+
     // Overlays that lie under the pieces.
     {
         let mut pen = Pen::new(&mut canvas, scale, theme);
-        draw_banks(&mut pen, view.flipped);
-        draw_flora(&mut pen, view.flipped);
         // A light on the den of the side that is to move.
         if let Some(side) = view.to_play {
             let den = if side == Side::Red {
@@ -70,7 +95,7 @@ pub fn draw(renderer: &Renderer, view: &FrameView<'_>) -> Canvas {
             pen.glow(&rim, 4.0, theme.selection, 0.5);
             pen.stroke_color(&rim, 1.4, with_alpha(theme.selection, 0.8));
         }
-        if let Some((src, dst)) = view.last_move {
+        if let Some((src, dst)) = last_move_on_board(view) {
             for square in [src, dst] {
                 let (x, y) = cell_logical(Renderer::display_cell(square, view.flipped));
                 let frame = pen.round_rect(x + 1.5, y + 1.5, 61.0, 61.0, 8.0);
@@ -81,11 +106,15 @@ pub fn draw(renderer: &Renderer, view: &FrameView<'_>) -> Canvas {
     }
 
     let travelling = if view.progress < 1000 {
-        view.last_move.map(|(_, dst)| dst)
+        last_move_on_board(view).map(|(_, dst)| dst)
     } else {
         None
     };
     for (square, piece) in view.board.iter().enumerate() {
+        // Squares beyond the board's 63 are not on it.
+        if square >= usize::from(SQUARES) {
+            break;
+        }
         let Some(piece) = piece else {
             continue;
         };
@@ -243,4 +272,209 @@ fn draw_banner(pen: &mut Pen<'_>, renderer: &Renderer, banner: &ResultBanner) {
         theme.banner_text,
         shade,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Piece, Reason};
+    use jungle_core::referee::{Match, Ply};
+    use jungle_core::{Tables, BLUE, RED};
+
+    /// FNV-1a over every byte of a frame. An algorithm fixed here, so that the
+    /// fingerprints below mean the same on every toolchain.
+    fn fingerprint(canvas: &Canvas) -> u64 {
+        canvas.pixels.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        })
+    }
+
+    /// A match's board, as a frame shows it.
+    fn board_of(game: &Match) -> Vec<Option<Piece>> {
+        game.position.grid.iter().map(|&code| Piece::of(code)).collect()
+    }
+
+    /// A game `plies` moves in from the opening, each move the one at
+    /// `pattern(ply, number of legal moves)` among the legal ones.
+    fn played(first: u8, plies: usize, pattern: impl Fn(usize, usize) -> usize) -> Match {
+        let tables = Tables::default();
+        let mut game = Match::opening(first, &tables);
+        for ply in 0..plies {
+            if !game.is_playing() {
+                break;
+            }
+            let legal = game.legal(&tables);
+            let chosen = legal[pattern(ply, legal.len())];
+            game.commit(chosen, &tables).expect("a legal move");
+        }
+        game
+    }
+
+    /// The frame of a match's position: `board` is the match's board, and the frame
+    /// shows the move that led to it and whose turn it is.
+    fn frame_of<'a>(board: &'a [Option<Piece>], game: &Match, flipped: bool, progress: u16) -> FrameView<'a> {
+        FrameView {
+            board,
+            flipped,
+            last_move: game.last().map(|ply: Ply| (ply.src, ply.dst)),
+            progress,
+            to_play: game.is_playing().then(|| Side::of(game.to_play())),
+            result: None,
+        }
+    }
+
+    /// Shows each scene of a fixed set to `show`, with its name. The set covers both
+    /// ways the board faces, a move in flight, and a game that has ended.
+    fn scenes(mut show: impl FnMut(&'static str, &FrameView<'_>)) {
+        let opening = Match::opening(RED, &Tables::default());
+        show(
+            "the opening, Red to move",
+            &FrameView {
+                board: &board_of(&opening),
+                flipped: false,
+                last_move: None,
+                progress: 1000,
+                to_play: Some(Side::Red),
+                result: None,
+            },
+        );
+        show(
+            "the opening, flipped, Blue to move",
+            &FrameView {
+                board: &board_of(&opening),
+                flipped: true,
+                last_move: None,
+                progress: 1000,
+                to_play: Some(Side::Blue),
+                result: None,
+            },
+        );
+        let early = played(RED, 9, |ply, count| (ply * 5 + 3) % count);
+        let early_board = board_of(&early);
+        show("nine plies in, the last move halfway", &frame_of(&early_board, &early, false, 500));
+        let middle = played(RED, 40, |ply, count| (ply * 7 + 1) % count);
+        let middle_board = board_of(&middle);
+        show("forty plies in, flipped", &frame_of(&middle_board, &middle, true, 1000));
+        let end = played(BLUE, 400, |ply, count| (ply * 3 + 2) % count);
+        assert!(!end.is_playing(), "the pattern ends the game within 400 plies");
+        let board = board_of(&end);
+        let last_move = end.last().map(|ply: Ply| (ply.src, ply.dst));
+        let banner = ResultBanner {
+            winner: end.winner.map(Side::of),
+            reason: match end.reason {
+                Some(jungle_core::Reason::Den) => Reason::Den,
+                Some(jungle_core::Reason::Elimination) => Reason::Elimination,
+                Some(jungle_core::Reason::Immobilization) => Reason::Immobilization,
+                Some(jungle_core::Reason::Repetition) => Reason::Repetition,
+                Some(jungle_core::Reason::NoCapture) => Reason::NoCapture,
+                _ => Reason::Unknown,
+            },
+        };
+        show(
+            "a game that has ended",
+            &FrameView {
+                board: &board,
+                flipped: false,
+                last_move,
+                progress: 1000,
+                to_play: None,
+                result: Some(banner),
+            },
+        );
+        show(
+            "the ended game, flipped",
+            &FrameView {
+                board: &board,
+                flipped: true,
+                last_move,
+                progress: 1000,
+                to_play: None,
+                result: Some(banner),
+            },
+        );
+    }
+
+    /// Every scene's fingerprint at `scale`, as (name, flipped, fingerprint).
+    fn fingerprints(scale: u32) -> Vec<(&'static str, bool, u64)> {
+        let renderer = Renderer::new(scale);
+        let mut seen = Vec::new();
+        scenes(|name, view| {
+            seen.push((name, view.flipped, fingerprint(&renderer.draw(view))));
+        });
+        seen
+    }
+
+    #[test]
+    fn a_kept_backdrop_changes_no_frame() {
+        // One renderer draws every scene, which fills its backdrops, and then draws
+        // them all again; and a fresh renderer draws each one first. All three agree.
+        let renderer = Renderer::new(1);
+        let mut first = Vec::new();
+        scenes(|_, view| first.push(renderer.draw(view)));
+        let mut again = Vec::new();
+        scenes(|_, view| again.push(renderer.draw(view)));
+        assert_eq!(first, again, "a kept backdrop draws the same frame");
+        let mut cold = Vec::new();
+        scenes(|_, view| cold.push(Renderer::new(1).draw(view)));
+        assert_eq!(first, cold, "as a renderer drawing its first frame");
+    }
+
+    #[test]
+    fn a_backdrop_is_kept_for_each_way_the_board_faces_and_drawn_again_for_a_new_theme() {
+        let mut renderer = Renderer::new(1);
+        let straight = renderer.backdrop(false);
+        let turned = renderer.backdrop(true);
+        assert_eq!(renderer.backdrop(false), straight, "kept whole");
+        assert_eq!(renderer.backdrop(true), turned);
+        assert_ne!(straight, turned, "the board turns with the view");
+        assert!(straight.pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert_eq!(straight, backdrop(&renderer, false), "what drawing it gives");
+        // A changed theme is a changed backdrop, from the first frame after.
+        renderer.theme.bank = [1.0, 0.0, 1.0, 1.0];
+        let recoloured = renderer.backdrop(false);
+        assert_ne!(recoloured, straight);
+        assert_eq!(recoloured, backdrop(&renderer, false));
+        assert_eq!(renderer.backdrop(true), backdrop(&renderer, true));
+    }
+
+    #[test]
+    fn frames_keep_their_fingerprints() {
+        // The fingerprints were taken once the renderer's copy had been made fast, and
+        // only after its frames had been compared byte for byte with those of the
+        // build before that: 114 frames of the Arena's component between two builds,
+        // and the page's own board between two pages. A change in any of them is a
+        // change in the art, and should be one that was meant.
+        let expected: [(&str, u32, bool, u64); 12] = [
+            ("the opening, Red to move", 1, false, 0x8cb5d9b3597792ec),
+            ("the opening, flipped, Blue to move", 1, true, 0x61309bc5619be172),
+            ("nine plies in, the last move halfway", 1, false, 0x6513c5f022c36f03),
+            ("forty plies in, flipped", 1, true, 0x4f2fc16610499676),
+            ("a game that has ended", 1, false, 0x4d54d8d596189b4c),
+            ("the ended game, flipped", 1, true, 0xe1bd034e462ef5f3),
+            ("the opening, Red to move", 2, false, 0x15d218a5baa72224),
+            ("the opening, flipped, Blue to move", 2, true, 0x3ed5e828502feb1a),
+            ("nine plies in, the last move halfway", 2, false, 0xcca0bfabc3b34c1c),
+            ("forty plies in, flipped", 2, true, 0xea2ef5b13c954905),
+            ("a game that has ended", 2, false, 0xa9287ccc82be876a),
+            ("the ended game, flipped", 2, true, 0x851596d64175a19c),
+        ];
+        let seen: Vec<(&str, u32, bool, u64)> = [1, 2]
+            .into_iter()
+            .flat_map(|scale| {
+                fingerprints(scale)
+                    .into_iter()
+                    .map(move |(name, flipped, print)| (name, scale, flipped, print))
+            })
+            .collect();
+        for (seen, wanted) in seen.iter().zip(expected.iter()) {
+            assert_eq!(
+                (seen.0, seen.1, seen.2),
+                (wanted.0, wanted.1, wanted.2),
+                "the scenes come in the order of the table"
+            );
+        }
+        for (seen, wanted) in seen.iter().zip(expected.iter()) {
+            assert_eq!(seen.3, wanted.3, "{} at scale {}, flipped {}", seen.0, seen.1, seen.2);
+        }
+    }
 }

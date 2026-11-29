@@ -27,8 +27,10 @@ impl Canvas {
     }
     pub fn fill_all(&mut self, color: Rgba) {
         let [r, g, b, a] = to_bytes(color);
-        for pixel in self.pixels.chunks_exact_mut(4) {
-            pixel.copy_from_slice(&[r, g, b, a]);
+        // A row of the colour, copied over each row of the canvas.
+        let row: Vec<u8> = [r, g, b, a].into_iter().cycle().take(self.width as usize * 4).collect();
+        for line in self.pixels.chunks_exact_mut(row.len()) {
+            line.copy_from_slice(&row);
         }
     }
     /// Replaces a rectangle with `color`, alpha included. The rectangle has its
@@ -73,6 +75,12 @@ impl Canvas {
         pixel.copy_from_slice(&blended);
     }
     /// Composites `sprite` with its top-left corner at (`x`, `y`).
+    ///
+    /// Most pixels of most sprites are either fully opaque or fully transparent, and
+    /// neither needs the blend: over an opaque pixel the "over" operator returns the
+    /// pixel itself, and over a transparent one it returns what is beneath. So those are
+    /// copied or skipped, a row that is opaque all the way is copied whole, and only the
+    /// soft edges of a sprite are blended. The result is the same byte for byte.
     pub fn blit(&mut self, sprite: &Canvas, x: i32, y: i32) {
         let width = sprite.width as i32;
         let height = sprite.height as i32;
@@ -83,17 +91,26 @@ impl Canvas {
         if left >= right || top >= bottom {
             return;
         }
+        let span = (right - left) as usize * 4;
         for row in top..bottom {
-            for col in left..right {
-                let source = ((row - y) as usize * sprite.width as usize + (col - x) as usize) * 4;
-                let target = (row as usize * self.width as usize + col as usize) * 4;
-                let src: [u8; 4] = sprite.pixels[source..source + 4]
-                    .try_into()
-                    .expect("four bytes");
-                let dst: [u8; 4] = self.pixels[target..target + 4]
-                    .try_into()
-                    .expect("four bytes");
-                self.pixels[target..target + 4].copy_from_slice(&over(from_bytes(src), dst));
+            let source = ((row - y) as usize * sprite.width as usize + (left - x) as usize) * 4;
+            let target = (row as usize * self.width as usize + left as usize) * 4;
+            let from = &sprite.pixels[source..source + span];
+            let into = &mut self.pixels[target..target + span];
+            if from.chunks_exact(4).all(|pixel| pixel[3] == 255) {
+                into.copy_from_slice(from);
+                continue;
+            }
+            for (pixel, under) in from.chunks_exact(4).zip(into.chunks_exact_mut(4)) {
+                match pixel[3] {
+                    255 => under.copy_from_slice(pixel),
+                    0 => {}
+                    _ => {
+                        let colour = from_bytes(pixel.try_into().expect("four bytes"));
+                        let beneath = under.try_into().expect("four bytes");
+                        under.copy_from_slice(&over(colour, beneath));
+                    }
+                }
             }
         }
     }
@@ -263,6 +280,53 @@ mod tests {
         canvas.blit(&sprite, -100, 0);
         canvas.blit(&sprite, i32::MAX - 1, 0);
         assert_eq!(canvas.get(0, 0), Some([0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn the_quick_copy_blends_exactly_as_blending_every_pixel_does() {
+        // A sprite that holds every alpha there is, placed over a canvas of many
+        // colours and hanging over its top-left corner.
+        const WIDTH: u32 = 64;
+        const HEIGHT: u32 = 8;
+        let mut sprite = Canvas::new(WIDTH, HEIGHT);
+        for (index, pixel) in sprite.pixels.chunks_exact_mut(4).enumerate() {
+            pixel.copy_from_slice(&[index as u8, (index * 3) as u8, (index * 7) as u8, index as u8]);
+        }
+        const UNDER_WIDTH: u32 = 40;
+        const UNDER_HEIGHT: u32 = 12;
+        let mut under = Canvas::new(UNDER_WIDTH, UNDER_HEIGHT);
+        for (index, pixel) in under.pixels.chunks_exact_mut(4).enumerate() {
+            pixel.copy_from_slice(&[(index * 5) as u8, (index * 11) as u8, (index * 13) as u8, 255]);
+        }
+        let (x, y) = (-7_i32, -3_i32);
+        let mut quick = under.clone();
+        quick.blit(&sprite, x, y);
+        // The same, the long way: each pixel on its own, blended whatever its alpha.
+        let mut slow = under;
+        for row in 0..HEIGHT as i32 {
+            for column in 0..WIDTH as i32 {
+                let (target_x, target_y) = (column + x, row + y);
+                if target_x < 0 || target_y < 0 || target_x >= UNDER_WIDTH as i32 || target_y >= UNDER_HEIGHT as i32 {
+                    continue;
+                }
+                let source = (row as usize * WIDTH as usize + column as usize) * 4;
+                let target = (target_y as usize * UNDER_WIDTH as usize + target_x as usize) * 4;
+                let colour = from_bytes(sprite.pixels[source..source + 4].try_into().expect("four bytes"));
+                let beneath = slow.pixels[target..target + 4].try_into().expect("four bytes");
+                slow.pixels[target..target + 4].copy_from_slice(&over(colour, beneath));
+            }
+        }
+        assert_eq!(quick.pixels, slow.pixels);
+    }
+
+    #[test]
+    fn filling_whole_leaves_every_pixel_the_colour() {
+        let canvas = Canvas::filled(7, 5, hex("#10203040"));
+        assert_eq!(canvas.pixels.len(), 7 * 5 * 4);
+        assert!(canvas.pixels.chunks_exact(4).all(|pixel| pixel == [0x10, 0x20, 0x30, 0x40]));
+        let mut canvas = Canvas::filled(3, 1, hex("#ffffff"));
+        canvas.fill_all(hex("#00000000"));
+        assert!(canvas.pixels.chunks_exact(4).all(|pixel| pixel == [0, 0, 0, 0]));
     }
 
     #[test]

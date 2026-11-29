@@ -34,9 +34,8 @@ jungle-entry = { path = "crates/jungle-entry" }
 opt-level = 3
 lto = true
 codegen-units = 1
-# The Arena component catches a panic in `choose-move` and answers with a legal move
-# instead of trapping, which would forfeit the game. Catching needs unwinding.
-panic = "unwind"
+# Nothing here says how a panic behaves on the WebAssembly target: that target cannot
+# unwind, so a panic traps there whatever a profile asks for (see `crates/jungle-arena`).
 
 # Tests and local tools run the search and the renderer; optimising them keeps the test
 # suite quick. The release build above is the one that ships.

@@ -224,6 +224,9 @@ impl Engine {
     ///
     /// `clock` returns milliseconds and is only read while a time limit is set.
     /// `on_iteration` receives the result of every iteration that completes.
+    ///
+    /// The search starts from an empty transposition table, so it depends on nothing
+    /// that was searched before.
     pub fn search(
         &mut self,
         position: &Position,
@@ -231,11 +234,37 @@ impl Engine {
         clock: &mut dyn FnMut() -> f64,
         on_iteration: &mut dyn FnMut(&SearchResult),
     ) -> Result<SearchResult, SearchError> {
+        self.run(position, opts, clock, on_iteration, true)
+    }
+    /// Searches like [`Engine::search`], but keeps what the table already holds.
+    ///
+    /// This lets a caller advance one depth at a time, in separate short calls: each
+    /// call finds the shallower iterations already answered in the table and spends
+    /// its time on the deeper ones.
+    pub fn search_deeper(
+        &mut self,
+        position: &Position,
+        opts: &SearchOptions,
+        clock: &mut dyn FnMut() -> f64,
+        on_iteration: &mut dyn FnMut(&SearchResult),
+    ) -> Result<SearchResult, SearchError> {
+        self.run(position, opts, clock, on_iteration, false)
+    }
+    fn run(
+        &mut self,
+        position: &Position,
+        opts: &SearchOptions,
+        clock: &mut dyn FnMut() -> f64,
+        on_iteration: &mut dyn FnMut(&SearchResult),
+        clear_table: bool,
+    ) -> Result<SearchResult, SearchError> {
         let limits = opts.limits;
         if limits.time_ms.is_some_and(|ms| !ms.is_finite() || ms < 0.0) {
             return Err(SearchError::InvalidLimits);
         }
-        self.tt.clear();
+        if clear_table {
+            self.tt.clear();
+        }
         let side = position.side;
         let mut root_moves = [0; 80];
         let count = position.generate(&mut root_moves, side, &self.tables, false);

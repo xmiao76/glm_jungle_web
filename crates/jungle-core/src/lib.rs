@@ -2,7 +2,6 @@
 //! `desktop-jungle-v2`. Pure computation: no I/O, no clock and no platform types, so the
 //! same code runs natively, in the Arena component and in the standalone engine worker.
 pub mod evaluation;
-pub mod game;
 pub mod position;
 pub mod referee;
 pub mod search;

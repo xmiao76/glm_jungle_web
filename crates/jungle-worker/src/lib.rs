@@ -1,99 +1,91 @@
-//! Standalone engine worker: the same `jungle-core` the Arena component uses, reached
-//! from JavaScript through wasm-bindgen and driven by the browser's clock.
+//! The standalone game's engine worker: the Arena entrant's own match adapter, started
+//! in a Web Worker and driven by the browser's clock.
 //!
-//! The wire types here are transitional. They carry the v2 shell's JSON protocol until
-//! the shell moves to the Arena-shaped snapshot protocol.
-use jungle_core::{Engine as CoreEngine, *};
-use serde::{Deserialize, Serialize};
-use std::{cell::RefCell, rc::Rc};
-use wasm_bindgen::prelude::*;
+//! The Arena limits a move by nodes because a component has no clock; the standalone
+//! game limits it by time. Both kinds of request go through the same
+//! [`jungle_entry::Competitor::decide`], so the worker's search is the entrant's, and a
+//! request with a node budget gets the entrant's own answer.
+//!
+//! [`worker::Worker`] holds everything that does not need a browser and is tested on
+//! the native target; this file only carries messages across.
+mod worker;
 
-fn error(problem: impl ToString) -> JsValue {
-    js_sys::Error::new(&problem.to_string()).into()
-}
-fn js<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
-    value
-        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
-        .map_err(error)
-}
-/// Milliseconds since the page's time origin.
+use jungle_entry::protocol::{FromWorker, ToWorker};
+use jungle_entry::Snapshot;
+use wasm_bindgen::{JsCast, JsValue, prelude::*};
+use web_sys::{DedicatedWorkerGlobalScope, MessageEvent};
+
+/// Milliseconds since the worker's clock began. Only differences of them are used.
 fn now() -> f64 {
-    let performance = js_sys::Reflect::get(&js_sys::global(), &"performance".into()).unwrap();
-    let function = js_sys::Reflect::get(&performance, &"now".into())
-        .unwrap()
-        .unchecked_into::<js_sys::Function>();
-    function.call0(&performance).unwrap().as_f64().unwrap()
+    js_sys::global()
+        .unchecked_into::<web_sys::WorkerGlobalScope>()
+        .performance()
+        .expect("a worker has a clock")
+        .now()
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Request {
-    id: String,
-    pieces: Pieces,
-    side_to_move: u8,
-    #[serde(flatten)]
-    options: SearchOptions,
+/// Hands the page a message.
+fn post(target: &DedicatedWorkerGlobalScope, message: &FromWorker) {
+    let sent = serde_wasm_bindgen::to_value(message)
+        .map_err(JsValue::from)
+        .and_then(|value| target.post_message(&value));
+    if let Err(error) = sent {
+        web_sys::console::error_2(&"The engine worker could not reach the page:".into(), &error);
+    }
 }
 
-#[wasm_bindgen]
-pub fn version() -> String {
-    VERSION.into()
+/// What an unreadable message looked like, for the page.
+fn describe(problem: &serde_wasm_bindgen::Error) -> String {
+    problem.to_string()
 }
 
-/// Installs the message handler of the engine worker and announces readiness.
+/// Installs the handler of the engine worker and tells the page that it is up.
 #[wasm_bindgen]
 pub fn start_worker() -> Result<(), JsValue> {
-    let scope = js_sys::global().unchecked_into::<web_sys::DedicatedWorkerGlobalScope>();
-    let engine = Rc::new(RefCell::new(CoreEngine::default()));
+    let scope = js_sys::global().unchecked_into::<DedicatedWorkerGlobalScope>();
+    let mut engine = worker::Worker::new();
     let target = scope.clone();
     let handler =
-        Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |event: web_sys::MessageEvent| {
-            let data = event.data();
-            let id = js_sys::Reflect::get(&data, &"id".into())
-                .ok()
-                .and_then(|value| value.as_string())
-                .unwrap_or_default();
-            let send = |value: serde_json::Value| {
-                let _ = target.post_message(&js(&value).unwrap());
-            };
-            let reply = match serde_wasm_bindgen::from_value::<Request>(data) {
-                Err(problem) => Err(problem.to_string()),
-                Ok(Request {
-                    id,
-                    pieces,
-                    side_to_move,
-                    options,
-                }) => {
-                    let mut engine = engine.borrow_mut();
-                    let searched = Position::from_pieces(&pieces, side_to_move, &engine.tables)
-                        .map_err(|problem| problem.to_string())
-                        .and_then(|position| {
-                            engine
-                                .search(&position, &options, &mut now, &mut |step| {
-                                    let mut value = serde_json::to_value(step).unwrap();
-                                    value["id"] = id.clone().into();
-                                    value["type"] = "iteration".into();
-                                    send(value);
-                                })
-                                .map_err(|problem| problem.to_string())
-                        });
-                    searched.map(|result| {
-                        let mut value = serde_json::to_value(&result).unwrap();
-                        value["id"] = id.into();
-                        value["type"] = "result".into();
-                        value
-                    })
-                }
-            };
-            match reply {
-                Ok(value) => send(value),
-                Err(message) => {
-                    send(serde_json::json!({"type": "error", "id": id, "message": message}))
-                }
+        Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
+            match serde_wasm_bindgen::from_value::<ToWorker>(event.data()) {
+                Ok(request) => engine.answer(&request, &mut now, &mut |message| post(&target, &message)),
+                Err(problem) => post(
+                    &target,
+                    &FromWorker::Error {
+                        id: None,
+                        message: format!("The engine worker could not read a request: {}", describe(&problem)),
+                    },
+                ),
             }
         });
     scope.set_onmessage(Some(handler.as_ref().unchecked_ref()));
+    // The handler stays for the life of the worker.
     handler.forget();
-    scope.post_message(&js(&serde_json::json!({"type": "ready", "version": VERSION}))?)?;
+    post(&scope, &FromWorker::ready());
     Ok(())
+}
+
+/// Answers one request on the spot, without a worker, and returns the message that ends
+/// the answer: the engine's report of the move it chose, or the error. Tools and tests
+/// use it to ask the worker's build of the engine for a move, in a browser or in Node.
+#[wasm_bindgen]
+pub fn decide(request: JsValue) -> Result<JsValue, JsValue> {
+    let request: ToWorker = serde_wasm_bindgen::from_value(request)?;
+    let mut last = None;
+    worker::Worker::new().answer(&request, &mut now, &mut |message| last = Some(message));
+    match last {
+        Some(message) => Ok(serde_wasm_bindgen::to_value(&message)?),
+        None => Err(js_sys::Error::new("The engine did not answer the request.").into()),
+    }
+}
+
+/// Adjudicates a position with the standalone game's rules: the legal moves, and the
+/// position as the rules see it once its moves are played. Tools and tests use it to
+/// set these rules beside an independent referee's.
+#[wasm_bindgen]
+pub fn rule(snapshot: JsValue) -> Result<JsValue, JsValue> {
+    let snapshot: Snapshot = serde_wasm_bindgen::from_value(snapshot)?;
+    let ruling = worker::ruling(&snapshot, &jungle_core::Tables::default())
+        .map_err(|message| JsValue::from_str(&message))?;
+    Ok(serde_wasm_bindgen::to_value(&ruling)?)
 }
