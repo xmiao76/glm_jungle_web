@@ -35,7 +35,9 @@ impl App {
             changed = true;
         }
         for event in events {
-            changed |= self.engine_event(event, now, &mut start);
+            // Stamped as it is handled, after the slice that may just have run, and not
+            // with the frame's time: the move reached the page now.
+            changed |= self.engine_event(event, crate::now(), &mut start);
         }
         changed
     }

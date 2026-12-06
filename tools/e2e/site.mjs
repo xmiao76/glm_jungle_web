@@ -325,26 +325,50 @@ try {
   );
   check("the downloaded file is the release component, byte for byte", sha256(saved) === expectedHash, `${saved.length} bytes`);
   // The copy button says "Copied" only once the text is on the clipboard, and for a
-  // while, not for a frame.
-  const copyButton = page.locator(".dialog .button", { hasText: "SHA-256" });
+  // while, not for a frame. It is found by what it does, which does not change when
+  // its label does.
+  const copyButton = page.locator('.dialog .button[title^="Put the component"]');
+  // Where the browser will not let a page copy, the page offers the text to copy by hand.
+  let offeredByHand = false;
+  page.once("dialog", async (dialog) => {
+    offeredByHand = true;
+    await dialog.dismiss();
+  });
   try {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    await copyButton.click();
-    await page.locator(".dialog .button", { hasText: "Copied" }).waitFor({ timeout: 5_000 });
+  } catch {
+    // A browser whose clipboard a test cannot be given. Whether the page may copy is
+    // then left to the browser's own rule, which the check below goes along with.
+  }
+  await copyButton.click();
+  await page.waitForTimeout(400);
+  const label = (await copyButton.innerText()).trim();
+  if (offeredByHand) {
+    check(
+      "where the browser will not copy, the page offers the hash to copy by hand, and the button does not say it copied",
+      label !== "Copied",
+      label,
+    );
+  } else {
+    check("Copy SHA-256 says that it copied", label === "Copied", label);
     const onClipboard = await page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
     check(
-      "Copy SHA-256 puts the hash on the clipboard, and then says so",
+      "and the hash is on the clipboard",
       onClipboard === null || onClipboard === shownHash,
-      onClipboard === null ? "the clipboard could not be read back to compare" : onClipboard,
+      onClipboard === null ? "this browser does not let the test read the clipboard back to compare" : onClipboard,
     );
-    await page.waitForTimeout(COPIED_FOR_MS - 700);
-    check("the word \"Copied\" stays long enough to be read", (await copyButton.innerText()).trim() === "Copied");
-    await page.locator(".dialog .button", { hasText: "Copy SHA-256" }).waitFor({ timeout: 3_000 });
-    check("and goes again", (await copyButton.innerText()).trim() === "Copy SHA-256");
-  } catch (error) {
-    // A browser whose clipboard a test cannot be given, or one that would not copy.
-    const firstLine = error.message.split("\n")[0];
-    check("Copy SHA-256 puts the hash on the clipboard, and then says so", false, firstLine);
+    // How long the word stays, from the moment it is seen to the moment it is gone.
+    const shownSince = Date.now();
+    let stayed = 0;
+    while (stayed < 6_000 && (await copyButton.innerText()).trim() === "Copied") {
+      await page.waitForTimeout(100);
+      stayed = Date.now() - shownSince;
+    }
+    check(
+      "the word stays long enough to be read, and then goes",
+      stayed >= COPIED_FOR_MS - 900 && stayed <= COPIED_FOR_MS + 1_500 && (await copyButton.innerText()).trim() !== "Copied",
+      `${stayed} ms`,
+    );
   }
   await closeSheet(page);
 
@@ -485,7 +509,7 @@ try {
   }
   await page.close();
 
-  // ---- Without a worker ----
+  // ---- Without a worker: the engine on the page's own thread ----
   page = await newPage(browser, () => {
     window.Worker = class {
       constructor() {
@@ -494,23 +518,178 @@ try {
     };
   });
   await open(page, url);
-  check("where no worker can start, the engine runs on the page's own thread", (await app(page).getAttribute("data-engine")) === "main-thread");
+  check(
+    "where no worker can start, the engine runs on the page's own thread",
+    (await app(page).getAttribute("data-engine")) === "main-thread",
+  );
+  const idleHere = await frameRate(page);
   await startGame(page, { mode: "Human vs AI", difficulty: "Hard", side: "Red", first: "You" });
   await waitForTurn(page);
   const reason = await page.locator(".status__error").innerText();
   check("and the page says why", /main thread/i.test(reason), reason);
   await page.waitForTimeout(400);
   await ELEPHANT_OPENS(page);
-  await page.waitForFunction(() => window.__arrivals.length >= 1, null, { timeout: 20_000 });
-  await waitForMoves(page, 2);
-  await waitForTurn(page);
-  const local = (await arrivals(page))[0];
+  await page.locator(".app[data-state='thinking']").waitFor();
+  // The search runs on this very thread, in slices: meanwhile the page has to keep
+  // drawing, and to take what the person does.
+  const localFrames = await frameRate(page);
+  // That engine takes a slice of every frame by design, so the share of the idle rate is
+  // no measure here; the floor is, and what was measured is said.
   check(
-    "on the page's own thread, Hard still answers within its second",
-    local.backend === "main-thread" && local.latencyMs <= ONE_SECOND,
-    `${Math.round(local.latencyMs)} ms, depth ${local.depth}`,
+    "while the engine thinks on the page's own thread, the page keeps drawing",
+    localFrames >= RESPONSIVE_FPS,
+    `${localFrames} frames a second over the search, on a page that draws ${idleHere} on its idle menu`,
+  );
+  await waitForMoves(page, 2, 20_000);
+  await waitForTurn(page, 20_000);
+  // Five moves more, each of which has to be answered on time.
+  for (let turn = 0; turn < 5 && (await state(page)) === "playing"; turn += 1) {
+    const before = await moves(page);
+    await playAnyMove(page, turn);
+    if (turn === 0) {
+      await page.locator(".app[data-state='thinking']").waitFor({ timeout: 10_000 });
+      const flipped = page
+        .keyboard.press("f")
+        .then(() => page.locator(".board[data-flipped='true']").waitFor({ timeout: 2_000 }))
+        .then(
+          () => true,
+          () => false,
+        );
+      check("and takes input: the board flips while the engine thinks on it", (await flipped) === true);
+      await page.keyboard.press("f");
+      await page.locator(".board[data-flipped='false']").waitFor();
+    }
+    await waitForMoves(page, before + 2, 20_000);
+    await waitForTurn(page, 20_000);
+  }
+  const localAll = await arrivals(page);
+  const localLate = localAll.filter((move) => move.latencyMs > ONE_SECOND || move.backend !== "main-thread");
+  check(
+    "on the page's own thread, every Hard move comes within its second",
+    localAll.length >= 4 && localLate.length === 0,
+    `${localAll.length} moves, slowest ${slowest(localAll)} ms${localLate.length ? `, ${localLate.length} of them late or from elsewhere` : ""}`,
   );
   await page.close();
+
+  // ---- Leaving, or starting over, while the engine thinks ----
+  page = await newPage(browser);
+  await open(page, url);
+  await startGame(page, { mode: "Human vs AI", difficulty: "Medium", side: "Red", first: "You" });
+  /** What cuts the search short, and which turn's move is played before it. */
+  const interruptions = [
+    [
+      "Escape to the menu",
+      async () => {
+        await page.keyboard.press("Escape");
+        await startGame(page, { mode: "Human vs AI", difficulty: "Medium", side: "Red", first: "You" });
+      },
+      0,
+    ],
+    [
+      "New game",
+      async () => {
+        await page.getByRole("button", { name: "New game" }).click();
+      },
+      7,
+    ],
+  ];
+  for (const [what, interrupt, turn] of interruptions) {
+    await waitForTurn(page);
+    await page.waitForTimeout(200);
+    // The person moves, and the engine starts thinking about its answer…
+    await playAnyMove(page, turn);
+    await page.locator(".app[data-state='thinking']").waitFor({ timeout: 10_000 });
+    // …which is cut short.
+    await interrupt();
+    await waitForTurn(page);
+    const told = (await arrivals(page)).length;
+    await page.waitForTimeout(LONGER_THAN_MEDIUM);
+    const stale = (await arrivals(page)).length - told;
+    check(
+      `${what} during a search leaves a fresh game, and no stale move follows`,
+      (await moves(page)) === 0 && stale === 0,
+      `${await moves(page)} moves, ${stale} moves arrived for the game left behind`,
+    );
+    await playAnyMove(page, turn + 3);
+    await waitForMoves(page, 2, 20_000);
+    await waitForTurn(page, 20_000);
+    check(
+      "and the engine answers the next move once",
+      (await moves(page)) === 2 && (await arrivals(page)).length === told + 1,
+      `${(await arrivals(page)).length - told} moves arrived`,
+    );
+  }
+  await page.close();
+
+  // ---- A worker that is lost on a search ----
+  // The first worker either ends with an error, or takes its first request and never
+  // answers. Either way the page has to go on: the move it was working on is played
+  // as the first legal move, and a fresh worker takes over from there.
+  for (const fault of ["ends with an error", "falls silent"]) {
+    page = await newPage(
+      browser,
+      (how) => {
+        window.__workers = 0;
+        const Real = window.Worker;
+        window.Worker = class extends Real {
+          constructor(...args) {
+            super(...args);
+            window.__workers += 1;
+          }
+        };
+        const post = Real.prototype.postMessage;
+        let searches = 0;
+        Real.prototype.postMessage = function (message, ...rest) {
+          if (message && message.type === "search" && searches === 0) {
+            searches += 1;
+            if (how === "ends with an error") {
+              this.terminate();
+              this.onerror(new ErrorEvent("error", { message: "simulated crash" }));
+            }
+            return;
+          }
+          return post.call(this, message, ...rest);
+        };
+      },
+      fault,
+    );
+    await open(page, url);
+    await startGame(page, { mode: "Human vs AI", difficulty: "Hard", side: "Red", first: "You" });
+    await waitForTurn(page);
+    await page.waitForTimeout(300);
+    const askedAt = Date.now();
+    await ELEPHANT_OPENS(page);
+    await waitForMoves(page, 2, HARD_BUDGET_MS + STALL_MS + 15_000);
+    // The move is counted as soon as it is played; it is the person's turn again once
+    // its animation is over.
+    await waitForTurn(page, 10_000);
+    const wentOnAfter = Date.now() - askedAt;
+    check(
+      `a worker that ${fault} on a search costs a move, not the page`,
+      (await state(page)) === "playing" && (await moves(page)) === 2,
+      `the game went on ${wentOnAfter} ms after the person moved`,
+    );
+    const said = await page.locator(".status__error").innerText();
+    check(
+      "the page says what happened, and that the first legal move was played",
+      /lost on this position/.test(said) && /first legal move/i.test(said),
+      said,
+    );
+    await page.locator(".app[data-engine='worker']").waitFor({ timeout: 15_000 });
+    const started = await page.evaluate(() => window.__workers);
+    check("a fresh worker took its place", started === 2, `${started} workers started in all`);
+    const told = (await arrivals(page)).length;
+    await playAnyMove(page, 0);
+    await waitForMoves(page, 4, 20_000);
+    await waitForTurn(page, 20_000);
+    const since = (await arrivals(page)).slice(told);
+    check(
+      "and the engine plays on, from the fresh worker",
+      since.length === 1 && since[0].backend === "worker" && since[0].latencyMs <= ONE_SECOND,
+      since.map((move) => `${Math.round(move.latencyMs)} ms on the ${move.backend}`).join(", ") || "no move arrived",
+    );
+    await page.close();
+  }
 
   // ---- A game against the engine, played to its end ----
   page = await newPage(browser);
@@ -520,16 +699,32 @@ try {
   if (quick) {
     check("the game against the engine is not played to its end", true, "--quick");
   } else {
-    for (let turn = 0; turn < 400 && (await state(page)) === "playing"; turn += 1) {
-      await playAnyMove(page, turn);
-      await page
-        .locator(".app[data-state='playing'], .app[data-state='over']")
+    // True once the engine's answer is on the board and it is the person's turn again
+    // with that many moves played, or the move has ended the game; false when neither
+    // has happened, which is a game that stopped. The count alone would do a moment
+    // too early: a move is counted before its animation is over.
+    const settled = (expected) =>
+      page
+        .locator(`.app[data-moves='${expected}'][data-state='playing'], .app[data-state='over']`)
         .waitFor({ timeout: 30_000 })
-        .catch(() => {});
+        .then(
+          () => true,
+          () => false,
+        );
+    let turns = 0;
+    let wentOn = true;
+    for (; turns < 400 && (await state(page)) === "playing"; turns += 1) {
+      const before = await moves(page);
+      await playAnyMove(page, turns);
+      wentOn = await settled(before + 2);
+      if (!wentOn) break;
     }
     const finalMoves = await moves(page);
-    const title = await page.locator(".result__title").innerText({ timeout: 5000 }).catch(() => "no result");
-    check("a game against the engine reaches a result", (await state(page)) === "over", `"${title}" after ${finalMoves} moves`);
+    if (!wentOn) {
+      check("the game against the engine goes on", false, `it stopped after ${finalMoves} moves, in state "${await state(page)}"`);
+    }
+    const title = await page.locator(".result__title").innerText({ timeout: 5_000 }).catch(() => "no result");
+    check("a game against the engine reaches a result", (await state(page)) === "over", `"${title}" after ${finalMoves} moves, ${turns} of the person's moves`);
     await clickSquare(page, 42);
     await page.waitForTimeout(400);
     check("a finished game takes no more moves", (await moves(page)) === finalMoves && (await state(page)) === "over");
