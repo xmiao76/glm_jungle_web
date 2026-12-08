@@ -6,11 +6,10 @@
  */
 import "./styles.css";
 import init, { start_app } from "../generated/app/app.js";
-import appWasmUrl from "../generated/app/app_bg.wasm?url";
 import arenaWasmUrl from "../generated/components/arena.wasm?url";
-import { createEngineWorker } from "@engine-worker";
 import { keepBackdropPainted } from "./backdrop";
-import { bytesAt, messageOf } from "./bytes";
+import { componentBytes, messageOf } from "./bytes";
+import { createEngineWorker } from "@engine-worker";
 
 const loader = document.querySelector<HTMLElement>("#loader");
 const backdrop = document.querySelector<HTMLCanvasElement>("#backdrop");
@@ -103,8 +102,11 @@ try {
   if (typeof WebAssembly !== "object") {
     throw new Error("This browser cannot run WebAssembly.");
   }
+  // The module is left to its glue to fetch, from where the build put it: beside this
+  // script in a site that is served, and inside it, as a data URL, in a build that is one
+  // file. Fetching it from there was tried in every browser the release was tried in.
   loaderStage("Loading the game", 0.12);
-  await init({ module_or_path: await bytesAt(appWasmUrl) });
+  await init();
   loaderStage("Drawing the board", 0.36);
   // The palette is the renderer's own, and the browser's chrome takes its darkest colour.
   const themeColor = document.createElement("meta");
@@ -116,7 +118,7 @@ try {
     loaderDone,
     createWorker: createEngineWorker,
     arenaBytes(done: (bytes: Uint8Array) => void, failed: (message: string) => void): void {
-      bytesAt(arenaWasmUrl).then(done, (error: unknown) => failed(messageOf(error)));
+      componentBytes(arenaWasmUrl).then(done, (error: unknown) => failed(messageOf(error)));
     },
     save,
     copy,

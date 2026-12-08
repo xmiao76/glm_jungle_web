@@ -8,6 +8,14 @@ use std::time::Instant;
 /// move with the official position.
 pub trait Player {
     fn choose(&mut self, game: &Match) -> Ply;
+
+    /// Whether this player was written for other rules than the referee's, and so can
+    /// name a move that these rules do not allow. Such a move loses it the game, as it
+    /// would in the Arena. An engine of these rules has no such move: for it, a rejected
+    /// move is a defect, and stops the duel.
+    fn plays_by_other_rules(&self) -> bool {
+        false
+    }
 }
 
 /// The current engine, built from a [`Spec`].

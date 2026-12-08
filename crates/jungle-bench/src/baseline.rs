@@ -24,6 +24,13 @@ impl BaselinePlayer {
     }
 }
 impl Player for BaselinePlayer {
+    /// The v2.0.0 engine was written for the rules before the `desktop-jungle-v2`
+    /// profile. In those a capture could cross between water and land, which the profile
+    /// does not allow, so it now and then names a move this referee rejects. It loses
+    /// that game, as it would in the Arena; the report says how many.
+    fn plays_by_other_rules(&self) -> bool {
+        true
+    }
     fn choose(&mut self, game: &Match) -> Ply {
         // The old engine was told about the last 32 positions only.
         let history_keys: Vec<HashPair> = game

@@ -9,3 +9,9 @@ wit/*.wit text eol=lf
 # The palette stylesheet is compared with what the renderer emits, so it keeps its
 # bytes in every checkout.
 src/palette.css text eol=lf
+
+# The release is built once and committed as it was built: its SHA-256 is recorded, and
+# the Arena takes that very file. So git converts nothing on its way in or out, whatever
+# the system's setting for line ends; `sha256sum -c release/SHA256.txt` has to hold in
+# every checkout.
+release/** -text

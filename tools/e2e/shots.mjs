@@ -3,18 +3,22 @@
 //
 //   node tools/e2e/shots.mjs                 the screens at 1440 by 900
 //   node tools/e2e/shots.mjs --out elsewhere  where to write them
+//   node tools/e2e/shots.mjs --page file     release/index.html, opened from the file system
+//   node tools/e2e/shots.mjs --jpeg          JPEG of quality 85, which is a tenth of the
+//                                            size of a PNG of the same screen: for
+//                                            screens that are kept with the repository
 //
-// The site is served from dist/ on a loopback port and driven with Playwright in
-// Chromium. Console errors and uncaught exceptions are listed at the end, and make the
-// run fail.
+// The site is served from dist/ on a loopback port, or opened as a file with --page
+// file, and driven with Playwright in Chromium. Console errors and uncaught exceptions
+// are listed at the end, and make the run fail.
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { chromium } from "playwright";
 import { serve } from "../serve.mjs";
 
-const out = process.argv.includes("--out")
-  ? resolve(process.argv[process.argv.indexOf("--out") + 1])
-  : resolve("generated/shots");
+const args = process.argv.slice(2);
+const out = args.includes("--out") ? resolve(args[args.indexOf("--out") + 1]) : resolve("generated/shots");
+const jpeg = args.includes("--jpeg");
 mkdirSync(out, { recursive: true });
 
 /** The centre of a square on the board, as fractions of the board. */
@@ -34,8 +38,13 @@ async function playAnOpening(page) {
 
 /** Takes a screenshot and says so. */
 async function shot(page, name, fullPage = false) {
-  await page.screenshot({ path: resolve(out, name), fullPage });
-  console.log(`  ${name}`);
+  const file = jpeg ? name.replace(/\.png$/, ".jpg") : name;
+  await page.screenshot({
+    path: resolve(out, file),
+    fullPage,
+    ...(jpeg ? { type: "jpeg", quality: 85 } : {}),
+  });
+  console.log(`  ${file}`);
 }
 
 /** Clicks a square of the board that is on the page. */
@@ -45,7 +54,9 @@ async function clickSquare(page, square) {
   await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
 }
 
-const { server, url } = await serve({ root: "dist", port: 0, open: false });
+const fromFile = args.includes("--page") && args[args.indexOf("--page") + 1] === "file";
+const served = fromFile ? undefined : await serve({ root: "dist", port: 0, open: false });
+const url = fromFile ? `file:///${resolve("release/index.html").replaceAll("\\", "/")}` : served.url;
 const browser = await chromium.launch();
 const problems = [];
 let failed = false;
@@ -60,15 +71,18 @@ try {
   page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
 
   // The loading screen: the game's WebAssembly is held back for a moment so the
-  // screen can be seen. The route stays, passing everything else at once.
-  let holding = true;
-  await page.route("**/app_bg-*.wasm", async (route) => {
-    if (holding) {
-      holding = false;
-      await new Promise((done) => setTimeout(done, 1500));
-    }
-    await route.continue();
-  });
+  // screen can be seen. The route stays, passing everything else at once. In the single
+  // file there is nothing to hold back, and the screen is taken as it comes.
+  if (!fromFile) {
+    let holding = true;
+    await page.route("**/app_bg-*.wasm", async (route) => {
+      if (holding) {
+        holding = false;
+        await new Promise((done) => setTimeout(done, 1500));
+      }
+      await route.continue();
+    });
+  }
   await page.goto(url);
   await page.waitForTimeout(500);
   await shot(page, "01-loading.png");
@@ -157,9 +171,13 @@ try {
   problems.push(`the run stopped: ${error.message.split("\n")[0]}`);
 } finally {
   await browser.close();
-  server.close();
+  if (served) {
+    served.server.closeAllConnections();
+    served.server.close();
+  }
 }
 
+console.log(fromFile ? "the screens of release/index.html, opened from the file system" : `the screens of dist/, served over HTTP`);
 if (problems.length) {
   failed = true;
   console.log(`\n${problems.length} problem(s):`);

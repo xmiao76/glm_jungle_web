@@ -1,0 +1,10 @@
+the two weights this release adopted, against the weights the engine started it with
+2026-12-06, on one Windows machine
+cargo run --release -p jungle-bench -- duel --a default --b w.rat_ele=80,w.adv_w_elephant=1 --games 600 --workers 3 --quiet
+
+A: default
+B: w.rat_ele=80,w.adv_w_elephant=1
+300 pairings (600 games), 6 random opening plies, seed 1, 3 workers, 175.8 s
+A: W  291  D 139  L  170   score  60.1% ± 4.0%   +71 Elo (95%: +43 to +99)
+endings: den 461, no-capture 46, repetition 93
+verdict: A is better

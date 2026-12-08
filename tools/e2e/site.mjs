@@ -5,6 +5,8 @@
 //   node tools/e2e/site.mjs --browser chrome     or one installed here: chrome, msedge
 //   node tools/e2e/site.mjs --quick              without the games played to their end
 //   node tools/e2e/site.mjs --page file          release/index.html, opened from the file system
+//   node tools/e2e/site.mjs --at https://…       a site that is served already, such as the
+//                                                published one: the checks after deploying
 //
 // The site is served from dist/ on a loopback port, or opened as a file with --page
 // file, and driven with Playwright. Each check prints a line; a failed check, a console
@@ -13,6 +15,11 @@
 // What was measured is printed with its check: how long the page took to load, how long
 // every engine move took from its request to the page, and whether the engine ran in a
 // worker or on the page's own thread.
+//
+// Which thread the engine runs on is the browser's to allow. In a site that is served a
+// worker is always possible, and demanded. On a page opened from the file system it is
+// recorded with the results instead: what is demanded there is that the game goes on
+// either way.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -26,10 +33,14 @@ const browserName = flag("--browser") ?? "chromium";
 const quick = args.includes("--quick");
 const pageKind = flag("--page") ?? "site";
 const fromFile = pageKind === "file";
-/** Browsers installed on this machine, which Playwright drives by channel. */
+/** A site that is served already, such as the published one: `--at https://…`. */
+const address = flag("--at");
+/** Browsers installed on this machine, which Playwright drives by channel: it starts
+ * Chrome and Edge through its Chromium type, with the channel named. */
 const channels = { chrome: "chrome", msedge: "msedge" };
-const browserType = channels[browserName] ?? { chromium, firefox, webkit }[browserName];
+const browserType = { chromium, firefox, webkit }[channels[browserName] ? "chromium" : browserName];
 if (!browserType) throw new Error(`Unknown browser "${browserName}".`);
+const launchOptions = channels[browserName] ? { channel: channels[browserName] } : {};
 
 const ONE_SECOND = 1000;
 /** Longer than Medium's whole budget, after which a reply that was not dropped has come. */
@@ -215,21 +226,36 @@ let server;
 let url;
 if (fromFile) {
   url = `file:///${resolve("release/index.html").replaceAll("\\", "/")}`;
+} else if (address) {
+  url = address;
 } else {
   ({ server, url } = await serve({ root: "dist", port: 0, open: false }));
 }
-const browser = await browserType.launch(channels[browserName] ? { channel: channels[browserName] } : {});
+const browser = await browserType.launch(launchOptions);
 console.log(
-  `site checks in ${browserName}${fromFile ? ", release/index.html from the file system" : ", dist/ over HTTP"}`,
+  `site checks in ${browserName} ${browser.version()}${fromFile ? ", release/index.html from the file system" : address ? `, at ${address}` : ", dist/ over HTTP"}`,
 );
 let page;
+/** Where the engine ran on an ordinary page in this browser: "worker" or "main-thread". */
+let backend;
 try {
   // ---- The menu, the rules and the Arena component ----
   page = await newPage(browser);
   const loadMs = await open(page, url);
-  const backend = await app(page).getAttribute("data-engine");
+  backend = await app(page).getAttribute("data-engine");
   check("the game loads and shows its menu", (await app(page).getAttribute("data-screen")) === "menu", `${loadMs} ms, engine on the ${backend}`);
-  check("the engine runs in a worker", backend === "worker", `data-engine="${backend}"`);
+  if (fromFile) {
+    // Which thread the engine gets on a page opened from the file system is for the
+    // browser to allow, so it is recorded here, not demanded. What is demanded is that
+    // the game goes on either way, which every check below asks of it.
+    check(
+      `recorded: on a page opened from the file system, the engine runs ${backend === "worker" ? "in a worker" : "on the page's own thread"}`,
+      true,
+      `data-engine="${backend}"`,
+    );
+  } else {
+    check("the engine runs in a worker", backend === "worker", `data-engine="${backend}"`);
+  }
 
   const menuText = await page.locator(".identity").innerText();
   const identityShown = [
@@ -286,13 +312,21 @@ try {
 
   await openSheet(page, "Download Arena");
   await page.locator(".facts__hash").first().waitFor({ timeout: 30_000 });
-  const component = readFileSync(resolve(fromFile ? "release" : "generated/components", fromFile ? who["release-filename"] : "arena.wasm"));
+  // What the component's bytes should be: as the site's build wrote them, for a site
+  // served here; as committed in release/, for the single file and for a site that is
+  // served already, where nothing else is at hand to compare with.
+  const committed = resolve("release", who["release-filename"]);
+  const component = readFileSync(fromFile || address ? committed : resolve("generated/components/arena.wasm"));
   const expectedHash = sha256(component);
   const shownHash = (await page.locator(".facts__hash").first().innerText()).trim();
   check("the Arena sheet shows the component's SHA-256", shownHash === expectedHash, shownHash);
   if (fromFile) {
     const served = sha256(readFileSync(resolve("generated/components/arena.wasm")));
     check("the single file carries the bytes of the component the site serves", served === expectedHash);
+  } else if (!address) {
+    // The production build, served on a loopback port: what it offers for download is
+    // the file that was committed for the Arena.
+    check("the site offers for download the component committed in release/", sha256(readFileSync(committed)) === expectedHash, expectedHash);
   }
   const factsText = await page.locator(".dialog__sheet.arena").innerText();
   const wanted = [
@@ -375,6 +409,11 @@ try {
   // ---- A game against the engine, with the person opening ----
   await startGame(page, { difficulty: "Medium", side: "Red", first: "You" });
   await waitForTurn(page);
+  if (backend !== "worker") {
+    // Where the browser gave the page no worker, the page has to say so on its own.
+    const unstarted = await page.locator(".status__error").innerText();
+    check("where the browser gives no worker, the page says why the engine is not in one", /main thread/i.test(unstarted), unstarted);
+  }
   await page.waitForTimeout(400);
   await clickSquare(page, 42);
   await page.locator(".marker--select").waitFor();
@@ -621,11 +660,46 @@ try {
   }
   await page.close();
 
+  // ---- A worker whose script the browser cannot load ----
+  // A browser can refuse to run a worker's script. Chrome and Edge do, from a page opened
+  // from the file system, for a module worker made from the page's own source. What they
+  // fire at the worker is then a plain `error` event: an Event, which says nothing, where
+  // an ErrorEvent would carry the message of what was thrown. The page has to take that
+  // as it comes: give the worker up at once rather than after its whole waiting time, say
+  // why, and throw nothing.
+  page = await newPage(browser, () => {
+    const Real = window.Worker;
+    window.Worker = class extends Real {
+      constructor(...args) {
+        super(...args);
+        setTimeout(() => this.dispatchEvent(new Event("error")), 0);
+      }
+    };
+  });
+  const gaveUpAfter = await open(page, url);
+  const gaveUpTo = await app(page).getAttribute("data-engine");
+  check(
+    "a worker whose script cannot be loaded is given up without waiting the waiting time",
+    gaveUpTo === "main-thread" && gaveUpAfter <= loadMs + 2_000,
+    `the engine is "${gaveUpTo}" ${gaveUpAfter} ms after the page was asked for; on a page where the worker starts, the engine is "${backend}" after ${loadMs} ms`,
+  );
+  await startGame(page, { mode: "Human vs AI", difficulty: "Easy", side: "Red", first: "You" });
+  await waitForTurn(page);
+  const unloadable = await page.locator(".status__error").innerText();
+  check("and the page says why", /its script could not be loaded/.test(unloadable), unloadable);
+  await page.close();
+
   // ---- A worker that is lost on a search ----
   // The first worker either ends with an error, or takes its first request and never
   // answers. Either way the page has to go on: the move it was working on is played
   // as the first legal move, and a fresh worker takes over from there.
-  for (const fault of ["ends with an error", "falls silent"]) {
+  if (backend !== "worker")
+    check(
+      "a worker lost on a search costs a move, not the page",
+      true,
+      `not asked here: this browser gives ${fromFile ? "a page opened from the file system" : "this page"} no worker to lose`,
+    );
+  for (const fault of backend === "worker" ? ["ends with an error", "falls silent"] : []) {
     page = await newPage(
       browser,
       (how) => {
@@ -746,6 +820,6 @@ try {
 check("no page wrote a console error or threw an exception", pageProblems.length === 0, pageProblems.slice(0, 5).join(" | "));
 const failed = results.filter((result) => !result.ok);
 console.log(
-  `\n${results.length - failed.length} of ${results.length} checks passed in ${browserName}${quick ? " (quick)" : ""}, in ${Math.round((Date.now() - startedAt) / 1000)} s.`,
+  `\n${results.length - failed.length} of ${results.length} checks passed in ${browserName}${quick ? " (quick)" : ""}${fromFile ? `, the engine on the ${backend}` : ""}, in ${Math.round((Date.now() - startedAt) / 1000)} s.`,
 );
 process.exit(failed.length || pageProblems.length ? 1 : 0);

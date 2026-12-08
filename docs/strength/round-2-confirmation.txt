@@ -1,0 +1,32 @@
+round 2: confirmation, variant (A) vs default (B), 600 games, 20k nodes, 2026-11-24T23:32:01Z
+### default
+A: W  245  D 110  L  245   score  50.0% ± 4.0%   +0 Elo (95%: -28 to +28)
+endings: den 490, no-capture 34, repetition 76
+### w.rat_ele=40
+A: W  281  D 140  L  179   score  58.5% ± 4.0%   +60 Elo (95%: +31 to +88)
+endings: den 460, no-capture 38, repetition 102
+### w.rat_ele=0
+A: W  268  D 145  L  187   score  56.8% ± 4.0%   +47 Elo (95%: +19 to +75)
+endings: den 455, no-capture 36, repetition 109
+### w.adv_spread=10
+A: W  235  D 135  L  230   score  50.4% ± 4.0%   +3 Elo (95%: -25 to +31)
+endings: den 465, no-capture 32, repetition 103
+### w.adv_spread=6
+A: W  201  D 117  L  282   score  43.2% ± 4.0%   -47 Elo (95%: -75 to -19)
+endings: den 483, no-capture 35, repetition 82
+### w.home_defense_dog=12
+A: W  242  D 130  L  228   score  51.2% ± 4.0%   +8 Elo (95%: -20 to +36)
+endings: den 470, no-capture 38, repetition 92
+### w.home_defense_cat=8
+A: W  261  D 121  L  218   score  53.6% ± 4.0%   +25 Elo (95%: -3 to +53)
+endings: den 479, no-capture 35, repetition 86
+### w.den_threat=16
+A: W  218  D 131  L  251   score  47.2% ± 4.0%   -19 Elo (95%: -47 to +9)
+endings: den 469, no-capture 46, repetition 85
+### tt=14
+A: W  253  D  99  L  248   score  50.4% ± 4.0%   +3 Elo (95%: -25 to +31)
+endings: den 501, no-capture 31, repetition 68
+### w.rat_water=0
+A: W  224  D 129  L  247   score  48.1% ± 4.0%   -13 Elo (95%: -41 to +14)
+endings: den 471, no-capture 47, repetition 82
+done 2026-11-24T23:46:16Z

@@ -75,13 +75,21 @@ pub fn play_game(
     let mut game = opening.clone();
     while game.is_playing() && game.rev < max_plies {
         let to_play = game.to_play();
-        let ply = if to_play == a_side {
-            a.choose(&game)
-        } else {
-            b.choose(&game)
-        };
-        game.commit(ply, tables)
-            .unwrap_or_else(|error| panic!("{ply:?} by side {to_play} rejected: {error:?}"));
+        let mover: &mut dyn Player = if to_play == a_side { a } else { b };
+        let ply = mover.choose(&game);
+        match game.commit(ply, tables) {
+            Ok(()) => {}
+            // An engine of these rules has no move the referee rejects. For it, a
+            // rejected move is a defect, and is not played around.
+            Err(error) if !mover.plays_by_other_rules() => {
+                panic!("{ply:?} by side {to_play} rejected: {error:?}")
+            }
+            // An engine written for other rules has named a move these rules do not
+            // allow. As in the Arena, it loses the game.
+            Err(_) => game
+                .forfeit(to_play, Reason::InvalidMove)
+                .expect("a playing match can be forfeited by the side to move"),
+        }
     }
     // Beyond the safety net the game counts as a draw for both engines.
     let outcome = if game.is_playing() {
@@ -155,6 +163,7 @@ mod tests {
     use super::*;
     use crate::player::EnginePlayer;
     use crate::spec;
+    use jungle_core::referee::Ply;
 
     fn options(pairs: usize) -> DuelOptions {
         DuelOptions {
@@ -220,6 +229,61 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Names a move no rules allow: a piece from one corner of the board to the other.
+    struct NamesAnIllegalMove;
+    impl Player for NamesAnIllegalMove {
+        fn choose(&mut self, _: &Match) -> Ply {
+            Ply::new(0, 62)
+        }
+    }
+
+    /// The same, but for an engine written for other rules than the referee's.
+    struct WrittenForOtherRules(NamesAnIllegalMove);
+    impl Player for WrittenForOtherRules {
+        fn choose(&mut self, game: &Match) -> Ply {
+            self.0.choose(game)
+        }
+        fn plays_by_other_rules(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn an_engine_written_for_other_rules_loses_the_game_in_which_it_names_an_illegal_move() {
+        let tables = Tables::default();
+        let opening = opening(0, &options(1), &tables);
+        let to_play = opening.to_play();
+        let (outcome, game) = play_game(
+            &mut WrittenForOtherRules(NamesAnIllegalMove),
+            &mut EnginePlayer::new(spec::parse("nodes=300").unwrap()),
+            to_play,
+            &opening,
+            &tables,
+            1200,
+        );
+        assert_eq!(outcome, Outcome::Loss, "the engine that named the move loses");
+        let opponent = if to_play == RED { BLUE } else { RED };
+        assert_eq!(game.winner, Some(opponent));
+        assert_eq!(game.reason, Some(Reason::InvalidMove));
+        // Nothing was played after the refused move: the forfeit adds the one revision.
+        assert_eq!(game.rev, opening.rev + 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "rejected")]
+    fn an_engine_of_these_rules_that_names_an_illegal_move_stops_the_duel() {
+        let tables = Tables::default();
+        let opening = opening(0, &options(1), &tables);
+        let _ = play_game(
+            &mut NamesAnIllegalMove,
+            &mut EnginePlayer::new(spec::parse("nodes=300").unwrap()),
+            opening.to_play(),
+            &opening,
+            &tables,
+            1200,
+        );
     }
 
     #[test]

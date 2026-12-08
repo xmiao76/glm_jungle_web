@@ -1,0 +1,19 @@
+{
+  // The site on Cloudflare Pages. It is the `dist/` folder that `npm run build` makes.
+  //
+  // This file only says where the site is and the name of the project it belongs to.
+  // Deploying is left to the owner of the repository: see "Deploy" in the README. The
+  // build does not deploy, and nothing in this repository has been deployed with it.
+  //
+  // The date is the newest that the Wrangler the project pins (4.167.0 in package.json)
+  // accepts. It matters only to code that runs on Cloudflare, and this site has none:
+  // every file in dist/ is served as it is.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "glm-jungle",
+  "compatibility_date": "2026-11-23",
+  "assets": {
+    "directory": "./dist",
+    // The game is one page. A path that matches no file gets that page.
+    "not_found_handling": "single-page-application"
+  }
+}

@@ -228,6 +228,10 @@ struct Report {
     settings: DuelOptions,
     summary: stats::Summary,
     endings: Vec<(&'static str, usize)>,
+    /// The games no seat forfeited. A seat forfeits when it names a move the rules do not
+    /// allow, which an engine written for other rules does: that says more about the
+    /// rules than about the engines, so these games are summed up on their own.
+    on_board: Vec<stats::Outcome>,
     seconds: f64,
 }
 impl Report {
@@ -267,13 +271,21 @@ fn play_duel(
     let done = AtomicUsize::new(0);
     let started = Instant::now();
     let endings: Mutex<BTreeMap<&'static str, usize>> = Mutex::new(BTreeMap::new());
+    let on_board = Mutex::new(Vec::new());
     let listener =
         |index: usize, outcomes: [stats::Outcome; 2], reasons: [Option<Reason>; 2], plies: u32| {
             let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
             {
                 let mut endings = endings.lock().expect("endings lock");
-                for reason in reasons.into_iter().flatten() {
-                    *endings.entry(reason.as_str()).or_default() += 1;
+                let mut on_board = on_board.lock().expect("on-board lock");
+                for (outcome, reason) in outcomes.into_iter().zip(reasons) {
+                    if let Some(reason) = reason {
+                        *endings.entry(reason.as_str()).or_default() += 1;
+                    }
+                    // A game stopped by the ply cap has no reason, and was played on the board all the same.
+                    if !reason.is_some_and(Reason::is_forfeit) {
+                        on_board.push(outcome);
+                    }
                 }
             }
             if !options.flag("quiet") {
@@ -297,6 +309,7 @@ fn play_duel(
             .expect("endings lock")
             .into_iter()
             .collect(),
+        on_board: on_board.into_inner().expect("on-board lock"),
         seconds: started.elapsed().as_secs_f64(),
     })
 }
@@ -304,6 +317,7 @@ fn play_duel(
 /// Prints a duel report: the engines, the conditions, A's result and how games ended.
 fn print_report(report: &Report, options: &Options) {
     let summary = &report.summary;
+    let board = stats::summarize_games(&report.on_board);
     println!("A: {}", report.a_name);
     println!("B: {}", report.b_name);
     println!(
@@ -322,10 +336,17 @@ fn print_report(report: &Report, options: &Options) {
         .map(|(reason, count)| format!("{reason} {count}"))
         .collect();
     println!("endings: {}", endings.join(", "));
+    let forfeited = summary.games - board.games;
+    if forfeited > 0 {
+        println!(
+            "on the board only: {} of the {} games, no seat having forfeited; {}",
+            board.games, summary.games, board.line()
+        );
+    }
     println!("verdict: {}", report.verdict());
     if options.flag("json") {
         println!(
-            "{{\"a\":{:?},\"b\":{:?},\"games\":{},\"wins\":{},\"draws\":{},\"losses\":{},\"score\":{:.4},\"low95\":{:.4},\"high95\":{:.4},\"elo\":{}}}",
+            "{{\"a\":{:?},\"b\":{:?},\"games\":{},\"wins\":{},\"draws\":{},\"losses\":{},\"score\":{:.4},\"low95\":{:.4},\"high95\":{:.4},\"elo\":{},\"forfeited\":{},\"onBoardGames\":{},\"onBoardScore\":{:.4},\"onBoardLow95\":{:.4},\"onBoardHigh95\":{:.4}}}",
             report.a_name,
             report.b_name,
             summary.games,
@@ -337,7 +358,12 @@ fn print_report(report: &Report, options: &Options) {
             summary.interval.1,
             summary
                 .elo
-                .map_or("null".to_owned(), |elo| format!("{elo:.1}"))
+                .map_or("null".to_owned(), |elo| format!("{elo:.1}")),
+            forfeited,
+            board.games,
+            board.score,
+            board.interval.0,
+            board.interval.1
         );
     }
 }

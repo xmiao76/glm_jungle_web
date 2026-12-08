@@ -3,33 +3,26 @@
  */
 
 /**
- * The bytes a URL holds. A data URL, which a build that is one file uses to carry its
- * assets, is decoded where it stands: a page opened from the file system may not be
- * allowed to fetch even a data URL. Anything else is fetched.
+ * The bytes of the Arena component, which the page offers for download and hashes. They
+ * are fetched from where the build put them: beside the page in a site that is served,
+ * and from inside the page's script, as a data URL, in a build that is one file.
+ *
+ * @param {string} url where the build put the component
+ * @returns {Promise<Uint8Array<ArrayBuffer>>} the component, byte for byte as built
  */
-export async function bytesAt(url: string): Promise<Uint8Array<ArrayBuffer>> {
-  if (url.startsWith("data:")) {
-    return decodeDataUrl(url);
+export async function componentBytes(url: string): Promise<Uint8Array<ArrayBuffer>> {
+  let response: Response;
+  try {
+    response = await fetch(url);
+  } catch (error) {
+    throw new Error(`the browser would not fetch it (${messageOf(error)})`);
   }
-  const response = await fetch(url);
   if (!response.ok) {
-    throw new Error(`could not load ${url}: the page answered ${response.status}`);
+    // A data URL is the whole component in text, far too long for a sentence.
+    const from = url.startsWith("data:") ? "from inside this page" : `from ${url}`;
+    throw new Error(`it is not where the build put it, ${from}: the page answered ${response.status}`);
   }
   return new Uint8Array(await response.arrayBuffer());
-}
-
-/** Decodes a base64 data URL. */
-function decodeDataUrl(url: string): Uint8Array<ArrayBuffer> {
-  const comma = url.indexOf(",");
-  if (!url.slice(0, comma).endsWith(";base64")) {
-    throw new Error("could not read a data URL: it is not base64");
-  }
-  const binary = atob(url.slice(comma + 1));
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes;
 }
 
 /** What went wrong, as a sentence. */

@@ -1,6 +1,7 @@
 /**
- * The engine worker as the build provides it: a file of its own, or source inlined in
- * the page. The Vite configuration decides which, by build mode.
+ * How the page starts the engine worker. The build picks one of two entries with the same
+ * shape, by its mode: `src/engineWorkerFile.ts` for a site that is served, and
+ * `src/engineWorkerInPage.ts` for a build that is one file.
  */
 declare module "@engine-worker" {
   export function createEngineWorker(): Worker;
