@@ -7,7 +7,7 @@
 import "./styles.css";
 import init, { start_app } from "../generated/app/app.js";
 import arenaWasmUrl from "../generated/components/arena.wasm?url";
-import { keepBackdropPainted } from "./backdrop";
+import { keepBackdropPainted, paletteArrived } from "./backdrop";
 import { componentBytes, messageOf } from "./bytes";
 import { createEngineWorker } from "@engine-worker";
 
@@ -91,13 +91,13 @@ function loaderFailed(error: unknown): void {
 
 try {
   // The backdrop is no part of the game: should it fail, the page keeps its plain colour,
-  // and the reason is on the console for whoever looks into it.
+  // and the reason is on the console for whoever looks into it. It is not waited for.
+  // Its palette comes from the page's stylesheet, which on a slow network can still be on
+  // its way when this runs, and nothing of the game depends on it.
   if (backdrop) {
-    try {
-      keepBackdropPainted(backdrop);
-    } catch (error) {
-      console.error(`The page could not draw its backdrop: ${messageOf(error)}.`);
-    }
+    void paletteArrived()
+      .then(() => keepBackdropPainted(backdrop))
+      .catch((error: unknown) => console.error(`The page could not draw its backdrop: ${messageOf(error)}.`));
   }
   if (typeof WebAssembly !== "object") {
     throw new Error("This browser cannot run WebAssembly.");
@@ -109,10 +109,17 @@ try {
   await init();
   loaderStage("Drawing the board", 0.36);
   // The palette is the renderer's own, and the browser's chrome takes its darkest colour.
-  const themeColor = document.createElement("meta");
-  themeColor.name = "theme-color";
-  themeColor.content = getComputedStyle(document.documentElement).getPropertyValue("--banner").trim();
-  document.head.append(themeColor);
+  // It can still be on its way, as it can for the backdrop; should it never come, the
+  // chrome keeps the colour it chose itself.
+  void paletteArrived().then(
+    () => {
+      const themeColor = document.createElement("meta");
+      themeColor.name = "theme-color";
+      themeColor.content = getComputedStyle(document.documentElement).getPropertyValue("--banner").trim();
+      document.head.append(themeColor);
+    },
+    () => undefined,
+  );
   start_app("root", {
     loaderStage,
     loaderDone,

@@ -20,9 +20,45 @@ const MAX_PIXELS = 4_000_000;
 const GRAIN_TILE = 96;
 /** How much of the window the vignette leaves alone, and how dark its edge is. */
 const VIGNETTE = { clear: 0.55, opacity: 0.34 };
+/** How many frames the palette is waited for before the page is told it never came:
+ * ten seconds or so, and none of them spent on anything else. */
+const PALETTE_FRAMES = 600;
 
 /** A colour as red, green and blue from 0 to 255. */
 type Colour = [number, number, number];
+
+/** The text a palette colour is written as in the page's stylesheet, or nothing. */
+function paletteText(name: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+/** The one wait for the palette, shared by all who wait for it. */
+let arrived: Promise<void> | undefined;
+
+/**
+ * Resolves once the palette is in the page.
+ *
+ * It is read from the page's stylesheet, which on a slow network can arrive, or come
+ * into effect, only after the page's script has started. In WebKit it was not there when
+ * the script began: the backdrop stayed undrawn, and the page logged an error, which was
+ * found on the published site. So it is looked for once a frame until it is there. That
+ * costs nothing while it waits, and holds nothing else up. A page whose stylesheet never
+ * brings it is told so, once, by the rejection.
+ */
+export function paletteArrived(): Promise<void> {
+  return (arrived ??= new Promise((done, reject) => {
+    let frames = 0;
+    const look = () => {
+      if (paletteText("--banner") !== "") return done();
+      if (++frames >= PALETTE_FRAMES) {
+        reject(new Error('the palette never reached the page: its stylesheet brought no colour "--banner"'));
+        return;
+      }
+      requestAnimationFrame(look);
+    };
+    look();
+  }));
+}
 
 /** Reads a palette colour, which the theme writes as `#rrggbb`. */
 function palette(name: string): Colour {
@@ -146,8 +182,9 @@ export function paintBackdrop(canvas: HTMLCanvasElement): void {
 }
 
 /**
- * Paints the backdrop now, and again whenever the window changes size. Returns what
- * stops that.
+ * Paints the backdrop, and again whenever the window changes size. Returns what stops
+ * that. The palette has to be in the page by then: see `paletteArrived`, which the caller
+ * waits for, so that a stylesheet on its way holds nothing else up.
  *
  * @param {HTMLCanvasElement} canvas
  */

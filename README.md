@@ -9,9 +9,9 @@ WebAssembly component that the Arena loads.
 | Release file | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `glm-5-4-claudecode-3.0.0.wasm` (the Arena entrant) | 175103 | `0c88693d83196274a0f984837952ee756883bd1d61c5100216af58611f038ec1` |
-| `index.html` (the whole game in one file) | 1543463 | `951fd0dbe0b116ad62067cf85c9a4998708eb40ae554d7dc2daeaaf864ec884a` |
+| `index.html` (the whole game in one file) | 1543850 | `4efb3df0b82e9184121061b0224232ca0f9fef4f28a05006abeb06ba86d021db` |
 
-| Built from | the sources of this repository, digest `bc2228c59e8bc8ceaa832573882ce57489863d9d095fc02aae11d50cf75018df` |
+| Built from | the sources of this repository, digest `20ee096d53c0c3ccf329f631184b341eaeb702297486e6490333e195c750f212` |
 
 | Identity | Value |
 | --- | --- |
@@ -47,6 +47,8 @@ system's setting for line ends.
 
 ## Play
 
+**On the web:** <https://glm-jungle.pages.dev>
+
 **Straight from a clone, with nothing else.** Open `release/index.html`: double-click it,
 or give its path to a browser. It is one file with the whole game in it, and needs no
 server, no network and no build.
@@ -54,12 +56,12 @@ server, no network and no build.
 In the game's menu, **Download Arena .wasm** saves the entrant under its release name.
 The saved file is byte for byte the `release/<release filename>.wasm` of this release.
 
-**From a web address.** The site is the `dist/` folder the build makes; "Publish" below
-says how it gets an address. To try it on your own machine, run `npm run preview` and
-open the address it prints. Opening `dist/index.html` directly from the file system is
-not the way to play it: that page loads separate files, and Chromium (so Chrome and Edge)
-and WebKit refuse to fetch them from a file, which leaves it on its loading screen.
-Firefox happens to allow it. For playing from a file there is `release/index.html`.
+**On your own machine, over HTTP.** The site is the `dist/` folder the build makes, and
+"Publish" below says how it is deployed. To try it, run `npm run preview` and open the
+address it prints. Opening `dist/index.html` directly from the file system is not the way
+to play it: that page loads separate files, and Chromium (so Chrome and Edge) and WebKit
+refuse to fetch them from a file, which leaves it on its loading screen. Firefox happens
+to allow it. For playing from a file there is `release/index.html`.
 
 ## Controls
 
@@ -220,20 +222,25 @@ The admission checklist the Arena applies is run against the release file by
 
 ## Publish
 
-Nothing in this repository publishes anything: not the build, not the tests, not CI. The
-steps below are for the owner of the repository to run, and none of them has been run for
-this release.
+Nothing in this repository publishes anything on its own: not the build, not the tests,
+not CI. The steps below are the ones to run by hand. The site was deployed by them on
+2026-12-08; the entrant has not been uploaded.
 
 ### The site, on Cloudflare Pages
 
 The site is the `dist/` folder. Every path in it is relative, so it works from any
-address. `wrangler.jsonc` names the project it belongs to, `glm-jungle`.
+address. `wrangler.jsonc` names the project it belongs to, `glm-jungle`, and the folder
+that is uploaded.
 
 1. `npm run build`, then `(cd release && sha256sum -c SHA256.txt)`.
-2. `npx wrangler pages deploy dist`
+2. `npx wrangler pages deploy --branch main`
 
-   Wrangler takes the project's name from `wrangler.jsonc`. If the project has another
-   name, say so: `npx wrangler pages deploy dist --project-name <that name>`.
+   The folder and the project's name come from `wrangler.jsonc`. Wrangler labels a
+   deployment with the git branch it is run from, and only the project's production
+   branch, `main`, changes the live address: from another branch, name it, as above. With
+   changes that are not committed, Wrangler asks before it deploys; `--commit-dirty`
+   answers that in advance. If the project has another name:
+   `--project-name <that name>`.
 
 3. Wrangler prints the address. To put the suite of this repository on that address:
 
@@ -242,9 +249,8 @@ address. `wrangler.jsonc` names the project it belongs to, `glm-jungle`.
    ```
 
    It plays in Chromium, and checks among the rest that **Download Arena .wasm** saves
-   the file that is committed in `release/`, byte for byte. This form of the suite was
-   written for this release and has not been run yet: it needs a site that is served
-   already.
+   the file that is committed in `release/`, byte for byte. `--browser firefox` (or
+   `webkit`, `chrome`, `msedge`) puts it in another browser.
 
 4. Then look at it by hand, on that address:
    - the game loads, and a person can finish a game;
@@ -270,9 +276,10 @@ address. `wrangler.jsonc` names the project it belongs to, `glm-jungle`.
 
 | What | Value |
 |---|---|
-| Live site | Not deployed. |
-| Deployed on | — |
-| Looked at in Chrome, Edge, Firefox and Safari on | — |
+| Live site | <https://glm-jungle.pages.dev> |
+| Deployed on | 2026-12-08, as the project's production deployment `dbd85438`, with `npx wrangler pages deploy --branch main` |
+| The published site, by the suite | 2026-12-08: Chromium, Firefox, WebKit, Chrome and Edge, 49 of 49 each; its page and every asset the bytes that were built; the three `.wasm` files served as `application/wasm` |
+| The published site, by hand | Not looked at by hand. Safari was not tried |
 | Arena entry | Not uploaded. |
 | Uploaded on | — |
 | File uploaded, and its SHA-256 | — |
@@ -289,29 +296,40 @@ address. `wrangler.jsonc` names the project it belongs to, `glm-jungle`.
 
 ## Browser coverage
 
-Measured on the release as committed with the suite in `tools/e2e/site.mjs`, on
-2026-12-07. The records, each with what its checks measured, are in
+Measured with the suite in `tools/e2e/site.mjs` on 2026-12-08, on the release recorded in
+the table at the top of this file. The records, each with what its checks measured, are in
 [docs/release-evidence](docs/release-evidence/README.md).
 
-| Browser | `release/index.html`, opened from the file system | `dist/`, served over HTTP |
-|---|---|---|
-| Chromium 151.0.7922.34 (Playwright's) | 53 of 53 checks | 53 of 53 checks |
-| Firefox 153.0 (Playwright's) | 49 of 49, the short form | 49 of 49, the short form |
-| WebKit 26.5 (Playwright's) | 49 of 49, the short form | 49 of 49, the short form |
-| Chrome 158.0.8127.108 (installed) | 49 of 49, the short form | 49 of 49, the short form |
-| Edge 158.0.4370.61 (installed) | 49 of 49, the short form | 49 of 49, the short form |
+| Browser | `release/index.html`, from the file system | `dist/`, served on a loopback port | <https://glm-jungle.pages.dev>, as published |
+|---|---|---|---|
+| Chromium 151.0.7922.34 (Playwright's) | 54 of 54 checks | 54 of 54 checks | 49 of 49, the short form |
+| Firefox 153.0 (Playwright's) | 50 of 50, the short form | 50 of 50, the short form | 49 of 49, the short form |
+| WebKit 26.5 (Playwright's) | 50 of 50, the short form | 50 of 50, the short form | 49 of 49, the short form |
+| Chrome 158.0.8127.108 (installed) | 50 of 50, the short form | 50 of 50, the short form | 49 of 49, the short form |
+| Edge 158.0.4370.61 (installed) | 50 of 50, the short form | 50 of 50, the short form | 49 of 49, the short form |
 
-- In every one of them the engine ran in a Web Worker, on the single file as on the
-  site, and the page was up in 1.4 to 3.1 seconds.
-- On Hard, the 195 engine moves timed in the two full runs all reached the page within a
-  second of their request; the slowest took 876 ms. Where the page was given no worker,
+- In every one of them the engine ran in a Web Worker, and the page was up in 1.2 to 4.0
+  seconds.
+- On Hard, the 370 engine moves timed in the two full runs all reached the page within a
+  second of their request; the slowest took 887 ms. Where the page was given no worker,
   the engine ran on the page's own thread and its moves came within the second too; the
-  slowest of them, over all the runs, took 978 ms.
+  slowest of them, over all the runs, took 982 ms.
 - No page wrote a console error or threw an exception in any run.
 
+**What publishing showed.** Over a loopback port the page's stylesheet is always there
+before the page's script. On the published site it was not, once, in WebKit: the backdrop,
+which takes its colours from the palette in that stylesheet, stayed undrawn and the page
+logged an error. The page now looks for the palette once a frame until it is there, and
+the suite holds the stylesheet back on one of its pages, so that it happens every time
+the suite runs. One floor of the suite moved with it. With the engine on the page's own
+thread, the page has to keep drawing at least 12 frames a second, where it had to keep 15:
+WebKit, as Playwright builds it on Windows, paints in software and reads 14 to 22 frames
+on that path, and a floor of 15 sat on what is measured.
+
 **Safari was not tried**: it does not run on Windows. WebKit, as Playwright builds it, is
-the engine behind Safari, and is the nearest to it there is here. Nor was a phone, a
-published address or the Arena: see "Record of the Arena and the deployment".
+the engine behind Safari, and is the nearest to it there is here. Nor was a phone or the
+Arena, and nobody has looked at the published site by hand: see "Record of the Arena and
+the deployment".
 
 ## Credits
 

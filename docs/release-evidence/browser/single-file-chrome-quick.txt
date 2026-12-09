@@ -1,5 +1,5 @@
 site checks in chrome 158.0.8127.108, release/index.html from the file system
-  ok   the game loads and shows its menu: 2853 ms, engine on the worker
+  ok   the game loads and shows its menu: 2850 ms, engine on the worker
   ok   recorded: on a page opened from the file system, the engine runs in a worker: data-engine="worker"
   ok   the menu names the model, the code agent, the platform, the versions, the runtime and the repository: all seven
   ok   the repository is linked with the URL the component reports
@@ -12,7 +12,7 @@ site checks in chrome 158.0.8127.108, release/index.html from the file system
   ok   the downloaded file is the release component, byte for byte: 175103 bytes
   ok   Copy SHA-256 says that it copied: Copied
   ok   and the hash is on the clipboard: 0c88693d83196274a0f984837952ee756883bd1d61c5100216af58611f038ec1
-  ok   the word stays long enough to be read, and then goes: 1624 ms
+  ok   the word stays long enough to be read, and then goes: 1635 ms
   ok   pointing at a piece selects it and marks where it may go: 3 squares marked
   ok   the engine answers a move, and it is the person's turn again: 467 ms, depth 11, on the worker
   ok   undo takes back the person's move and the engine's reply
@@ -31,22 +31,23 @@ site checks in chrome 158.0.8127.108, release/index.html from the file system
   ok   and the page says why: This page does not let the game start its engine worker (Workers are blocked for this check). The engine runs on the main thread instead.
   ok   while the engine thinks on the page's own thread, the page keeps drawing: 32 frames a second over the search, on a page that draws 31 on its idle menu
   ok   and takes input: the board flips while the engine thinks on it
-  ok   on the page's own thread, every Hard move comes within its second: 6 moves, slowest 861 ms
+  ok   on the page's own thread, every Hard move comes within its second: 6 moves, slowest 860 ms
+  ok   the single file, with its stylesheet inside it, draws its backdrop
   ok   Escape to the menu during a search leaves a fresh game, and no stale move follows: 0 moves, 0 moves arrived for the game left behind
   ok   and the engine answers the next move once: 1 moves arrived
   ok   New game during a search leaves a fresh game, and no stale move follows: 0 moves, 0 moves arrived for the game left behind
   ok   and the engine answers the next move once: 1 moves arrived
-  ok   a worker whose script cannot be loaded is given up without waiting the waiting time: the engine is "main-thread" 1303 ms after the page was asked for; on a page where the worker starts, the engine is "worker" after 2853 ms
+  ok   a worker whose script cannot be loaded is given up without waiting the waiting time: the engine is "main-thread" 1336 ms after the page was asked for; on a page where the worker starts, the engine is "worker" after 2850 ms
   ok   and the page says why: The engine worker did not start (The engine worker stopped: its script could not be loaded). The engine runs on the main thread instead.
-  ok   a worker that ends with an error on a search costs a move, not the page: the game went on 642 ms after the person moved
+  ok   a worker that ends with an error on a search costs a move, not the page: the game went on 657 ms after the person moved
   ok   the page says what happened, and that the first legal move was played: The engine was lost on this position (The engine worker stopped: simulated crash). The first legal move is played here.
   ok   a fresh worker took its place: 2 workers started in all
-  ok   and the engine plays on, from the fresh worker: 867 ms on the worker
-  ok   a worker that falls silent on a search costs a move, not the page: the game went on 5683 ms after the person moved
+  ok   and the engine plays on, from the fresh worker: 866 ms on the worker
+  ok   a worker that falls silent on a search costs a move, not the page: the game went on 5669 ms after the person moved
   ok   the page says what happened, and that the first legal move was played: The engine was lost on this position (The engine worker stopped answering). The first legal move is played here.
   ok   a fresh worker took its place: 2 workers started in all
   ok   and the engine plays on, from the fresh worker: 867 ms on the worker
   ok   the game against the engine is not played to its end: --quick
   ok   no page wrote a console error or threw an exception
 
-49 of 49 checks passed in chrome (quick), the engine on the worker, in 63 s.
+50 of 50 checks passed in chrome (quick), the engine on the worker, in 65 s.

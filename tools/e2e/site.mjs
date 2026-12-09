@@ -62,6 +62,16 @@ const GAME_TIMEOUT = 12 * 60_000;
  * is not compared with a fixed number alone. */
 const RESPONSIVE_FPS = 15;
 const RESPONSIVE_SHARE = 0.35;
+/** What the page must keep drawing while the engine thinks on the page's own thread.
+ * That engine takes a slice of every frame by design, so the share above is no measure
+ * there; the floor is. It is the lower one of the two, with room under what is measured:
+ * WebKit, as Playwright builds it on Windows, paints the whole window in software, and
+ * reads 14 to 16 frames a second on that path, on a loopback port as on the published
+ * site. Twelve leaves an input some 85 ms at most to wait. */
+const OWN_THREAD_FPS = 12;
+/** How long a page's stylesheet is held back, to have it arrive after the page's script
+ * has started. */
+const STYLESHEET_LATE_MS = 2500;
 const who = identity();
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -195,13 +205,26 @@ const frameRate = (page) =>
       }),
   );
 
+/** How many pages have been opened, so that a problem can be laid at the right one. */
+let pagesOpened = 0;
+
 /** A new page that collects what the game tells the page, and what goes wrong in it. */
 async function newPage(browser, init, argument) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const number = ++pagesOpened;
+  /** Records what went wrong in this page, and says so at once, where in the run it did. */
+  const problem = (what) => {
+    pageProblems.push(`${what} (page ${number})`);
+    console.log(`      problem on page ${number}: ${what}`);
+  };
   page.on("console", (message) => {
-    if (message.type() === "error") pageProblems.push(`console: ${message.text()}`);
+    if (message.type() !== "error") return;
+    // Where the browser lays the message, when it says: a bare "Failed to load resource"
+    // says nothing else, and the place is what tells which resource it was.
+    const { url } = message.location();
+    problem(`console: ${message.text()}${url ? ` (at ${url.slice(0, 110)})` : ""}`);
   });
-  page.on("pageerror", (error) => pageProblems.push(`uncaught: ${error.message}`));
+  page.on("pageerror", (error) => problem(`uncaught: ${error.message}`));
   await page.addInitScript(() => {
     window.__arrivals = [];
     window.addEventListener("jungle-ai-move", (event) => window.__arrivals.push(event.detail));
@@ -572,11 +595,9 @@ try {
   // The search runs on this very thread, in slices: meanwhile the page has to keep
   // drawing, and to take what the person does.
   const localFrames = await frameRate(page);
-  // That engine takes a slice of every frame by design, so the share of the idle rate is
-  // no measure here; the floor is, and what was measured is said.
   check(
     "while the engine thinks on the page's own thread, the page keeps drawing",
-    localFrames >= RESPONSIVE_FPS,
+    localFrames >= OWN_THREAD_FPS,
     `${localFrames} frames a second over the search, on a page that draws ${idleHere} on its idle menu`,
   );
   await waitForMoves(page, 2, 20_000);
@@ -607,6 +628,50 @@ try {
     "on the page's own thread, every Hard move comes within its second",
     localAll.length >= 4 && localLate.length === 0,
     `${localAll.length} moves, slowest ${slowest(localAll)} ms${localLate.length ? `, ${localLate.length} of them late or from elsewhere` : ""}`,
+  );
+  await page.close();
+
+  // ---- A stylesheet that arrives after the script ----
+  // The backdrop takes its colours from the palette in the page's stylesheet. On a
+  // network slower than a loopback port, the script can start before that stylesheet has
+  // come into effect. In WebKit the backdrop then stayed undrawn and the page logged an
+  // error: that was found on the published site. Here the stylesheet is held back, so
+  // that it happens every time. In the single file the stylesheet is inside the page,
+  // and nothing can be held back; that the backdrop is drawn is still checked.
+  page = await newPage(browser);
+  // Only where there is a stylesheet to hold back. In the single file there is none, and
+  // routing is not turned on there for its own sake either: under Playwright's request
+  // interception, WebKit fails to load a worker made from a `blob:` URL, which is how the
+  // single file starts its engine. The page then falls back to its own thread, as it
+  // should, and WebKit logs the load it was kept from making.
+  if (!fromFile) {
+    await page.route("**/*.css", async (route) => {
+      await new Promise((done) => setTimeout(done, STYLESHEET_LATE_MS));
+      await route.continue();
+    });
+  }
+  await open(page, url);
+  // A canvas that was never drawn on reads as clear.
+  const backdropDrawn = await page
+    .waitForFunction(
+      () => {
+        const canvas = document.querySelector("#backdrop");
+        const centre = canvas.getContext("2d").getImageData(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1);
+        return centre.data[3] === 255;
+      },
+      null,
+      { timeout: 15_000 },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+  check(
+    fromFile
+      ? "the single file, with its stylesheet inside it, draws its backdrop"
+      : "a stylesheet that arrives late costs no error, and the backdrop is drawn once it has",
+    backdropDrawn,
+    backdropDrawn ? "" : "the backdrop stayed clear",
   );
   await page.close();
 

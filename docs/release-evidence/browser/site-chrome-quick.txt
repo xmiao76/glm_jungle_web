@@ -1,5 +1,5 @@
 site checks in chrome 158.0.8127.108, dist/ over HTTP
-  ok   the game loads and shows its menu: 3079 ms, engine on the worker
+  ok   the game loads and shows its menu: 2810 ms, engine on the worker
   ok   the engine runs in a worker: data-engine="worker"
   ok   the menu names the model, the code agent, the platform, the versions, the runtime and the repository: all seven
   ok   the repository is linked with the URL the component reports
@@ -12,9 +12,9 @@ site checks in chrome 158.0.8127.108, dist/ over HTTP
   ok   the downloaded file is the release component, byte for byte: 175103 bytes
   ok   Copy SHA-256 says that it copied: Copied
   ok   and the hash is on the clipboard: 0c88693d83196274a0f984837952ee756883bd1d61c5100216af58611f038ec1
-  ok   the word stays long enough to be read, and then goes: 1629 ms
+  ok   the word stays long enough to be read, and then goes: 1623 ms
   ok   pointing at a piece selects it and marks where it may go: 3 squares marked
-  ok   the engine answers a move, and it is the person's turn again: 469 ms, depth 11, on the worker
+  ok   the engine answers a move, and it is the person's turn again: 467 ms, depth 11, on the worker
   ok   undo takes back the person's move and the engine's reply
   ok   with nothing played, there is nothing to undo
   ok   undo during the engine's thought drops the reply it was making: 0 replies arrived for the dropped request
@@ -23,7 +23,7 @@ site checks in chrome 158.0.8127.108, dist/ over HTTP
   ok   flipping the board moves the pointer mapping with it: the lion is selected where it is shown, in the top left
   ok   mute lasts: it is still off after the page is loaded again
   ok   with the engine first, it opens and the person is Blue at the bottom: 467 ms
-  ok   the page keeps drawing while the engine thinks: 32 frames a second over searches 32, on a page that draws 32 on its idle menu
+  ok   the page keeps drawing while the engine thinks: 31 frames a second over searches 31, on a page that draws 32 on its idle menu
   ok   and takes input: the board flips during a search
   ok   pause holds an AI-vs-AI game: held at 4 moves
   ok   the Hard game is not played to its end: --quick
@@ -31,22 +31,23 @@ site checks in chrome 158.0.8127.108, dist/ over HTTP
   ok   and the page says why: This page does not let the game start its engine worker (Workers are blocked for this check). The engine runs on the main thread instead.
   ok   while the engine thinks on the page's own thread, the page keeps drawing: 32 frames a second over the search, on a page that draws 32 on its idle menu
   ok   and takes input: the board flips while the engine thinks on it
-  ok   on the page's own thread, every Hard move comes within its second: 6 moves, slowest 861 ms
+  ok   on the page's own thread, every Hard move comes within its second: 6 moves, slowest 872 ms
+  ok   a stylesheet that arrives late costs no error, and the backdrop is drawn once it has
   ok   Escape to the menu during a search leaves a fresh game, and no stale move follows: 0 moves, 0 moves arrived for the game left behind
   ok   and the engine answers the next move once: 1 moves arrived
   ok   New game during a search leaves a fresh game, and no stale move follows: 0 moves, 0 moves arrived for the game left behind
   ok   and the engine answers the next move once: 1 moves arrived
-  ok   a worker whose script cannot be loaded is given up without waiting the waiting time: the engine is "main-thread" 1199 ms after the page was asked for; on a page where the worker starts, the engine is "worker" after 3079 ms
+  ok   a worker whose script cannot be loaded is given up without waiting the waiting time: the engine is "main-thread" 1208 ms after the page was asked for; on a page where the worker starts, the engine is "worker" after 2810 ms
   ok   and the page says why: The engine worker did not start (The engine worker stopped: its script could not be loaded). The engine runs on the main thread instead.
-  ok   a worker that ends with an error on a search costs a move, not the page: the game went on 647 ms after the person moved
+  ok   a worker that ends with an error on a search costs a move, not the page: the game went on 632 ms after the person moved
   ok   the page says what happened, and that the first legal move was played: The engine was lost on this position (The engine worker stopped: simulated crash). The first legal move is played here.
   ok   a fresh worker took its place: 2 workers started in all
-  ok   and the engine plays on, from the fresh worker: 867 ms on the worker
-  ok   a worker that falls silent on a search costs a move, not the page: the game went on 5693 ms after the person moved
+  ok   and the engine plays on, from the fresh worker: 866 ms on the worker
+  ok   a worker that falls silent on a search costs a move, not the page: the game went on 5677 ms after the person moved
   ok   the page says what happened, and that the first legal move was played: The engine was lost on this position (The engine worker stopped answering). The first legal move is played here.
   ok   a fresh worker took its place: 2 workers started in all
   ok   and the engine plays on, from the fresh worker: 866 ms on the worker
   ok   the game against the engine is not played to its end: --quick
   ok   no page wrote a console error or threw an exception
 
-49 of 49 checks passed in chrome (quick), in 63 s.
+50 of 50 checks passed in chrome (quick), in 65 s.
