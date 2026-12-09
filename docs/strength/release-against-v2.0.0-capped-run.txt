@@ -1,0 +1,10 @@
+the same command before the tool was fixed: the release engine stopped at the Arena's 20,000 nodes a move while v2.0.0 used its whole 100 ms. Not a comparison at equal time; kept because the report says how it was found.
+2026-12-07
+
+A: time=100
+B: v2.0.0 engine, time=100
+100 pairings (200 games), 6 random opening plies, seed 1, 3 workers, 210.3 s
+A: W   52  D  52  L   96   score  39.0% ± 6.9%   -78 Elo (95%: -127 to -29)
+endings: den 146, invalid-move 2, no-capture 11, repetition 41
+on the board only: 198 of the 200 games, no seat having forfeited; W   50  D  52  L   96   score  38.4% ± 6.9%   -82 Elo (95%: -132 to -33)
+verdict: A is worse

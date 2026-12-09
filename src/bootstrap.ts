@@ -6,11 +6,10 @@
  */
 import "./styles.css";
 import init, { start_app } from "../generated/app/app.js";
-import appWasmUrl from "../generated/app/app_bg.wasm?url";
 import arenaWasmUrl from "../generated/components/arena.wasm?url";
+import { keepBackdropPainted, paletteArrived } from "./backdrop";
+import { componentBytes, messageOf } from "./bytes";
 import { createEngineWorker } from "@engine-worker";
-import { keepBackdropPainted } from "./backdrop";
-import { bytesAt, messageOf } from "./bytes";
 
 const loader = document.querySelector<HTMLElement>("#loader");
 const backdrop = document.querySelector<HTMLCanvasElement>("#backdrop");
@@ -92,31 +91,41 @@ function loaderFailed(error: unknown): void {
 
 try {
   // The backdrop is no part of the game: should it fail, the page keeps its plain colour,
-  // and the reason is on the console for whoever looks into it.
+  // and the reason is on the console for whoever looks into it. It is not waited for.
+  // Its palette comes from the page's stylesheet, which on a slow network can still be on
+  // its way when this runs, and nothing of the game depends on it.
   if (backdrop) {
-    try {
-      keepBackdropPainted(backdrop);
-    } catch (error) {
-      console.error(`The page could not draw its backdrop: ${messageOf(error)}.`);
-    }
+    void paletteArrived()
+      .then(() => keepBackdropPainted(backdrop))
+      .catch((error: unknown) => console.error(`The page could not draw its backdrop: ${messageOf(error)}.`));
   }
   if (typeof WebAssembly !== "object") {
     throw new Error("This browser cannot run WebAssembly.");
   }
+  // The module is left to its glue to fetch, from where the build put it: beside this
+  // script in a site that is served, and inside it, as a data URL, in a build that is one
+  // file. Fetching it from there was tried in every browser the release was tried in.
   loaderStage("Loading the game", 0.12);
-  await init({ module_or_path: await bytesAt(appWasmUrl) });
+  await init();
   loaderStage("Drawing the board", 0.36);
   // The palette is the renderer's own, and the browser's chrome takes its darkest colour.
-  const themeColor = document.createElement("meta");
-  themeColor.name = "theme-color";
-  themeColor.content = getComputedStyle(document.documentElement).getPropertyValue("--banner").trim();
-  document.head.append(themeColor);
+  // It can still be on its way, as it can for the backdrop; should it never come, the
+  // chrome keeps the colour it chose itself.
+  void paletteArrived().then(
+    () => {
+      const themeColor = document.createElement("meta");
+      themeColor.name = "theme-color";
+      themeColor.content = getComputedStyle(document.documentElement).getPropertyValue("--banner").trim();
+      document.head.append(themeColor);
+    },
+    () => undefined,
+  );
   start_app("root", {
     loaderStage,
     loaderDone,
     createWorker: createEngineWorker,
     arenaBytes(done: (bytes: Uint8Array) => void, failed: (message: string) => void): void {
-      bytesAt(arenaWasmUrl).then(done, (error: unknown) => failed(messageOf(error)));
+      componentBytes(arenaWasmUrl).then(done, (error: unknown) => failed(messageOf(error)));
     },
     save,
     copy,

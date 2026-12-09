@@ -1,4 +1,8 @@
-// Standalone release launcher. Requires only Node.js 22+; no npm packages.
+// A small static file server on a loopback port, for what is built: the site in dist/
+// (`npm run preview`), the repository root with the conformance host in it
+// (`node tools/serve.mjs --root .`), and the pages the end-to-end suites open.
+//
+// Requires only Node.js 22 or newer; no npm packages.
 import { createServer } from "node:http";
 import { readFile, realpath, stat } from "node:fs/promises";
 import {
@@ -19,7 +23,7 @@ export async function serve({ root, port = 4173, open = true } = {}) {
   );
   await stat(resolve(root, "index.html")).catch(() => {
     throw Error(
-      `No built game in ${root}. Run npm run build or extract the complete release ZIP.`,
+      `No page in ${root}: there is no index.html there. For the game, run npm run build, then serve dist/.`,
     );
   });
   if (!Number.isInteger(port) || port < 0 || port > 65535)

@@ -1,0 +1,89 @@
+# What has to hold for every change to this repository.
+#
+# Written here, but not yet run by GitHub: this branch has not been pushed since the
+# workflow was added, so none of it has been tried on a runner. What it runs was run by
+# hand on the machine the release was built on.
+#
+# It checks what holds on any machine. The files in release/ are the ones built on the
+# machine that made the release, and a build elsewhere may give other bytes for the same
+# sources, so they are not compared with a fresh build. They are checked against their
+# own record, and against the sources by the digest of the sources that the build wrote
+# into the README (tests/release.test.ts, run by `npm test`).
+#
+# The browser suites (npm run test:e2e, npm run test:release, npm run test:host) are run
+# by hand: several of their checks measure time, which a shared runner disturbs.
+name: CI
+
+on:
+  push:
+    branches: [Arena-WebAssembly, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Tests and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # The toolchain the repository pins in rust-toolchain.toml, with the target the
+      # Arena component and the page are built for.
+      - uses: dtolnay/rust-toolchain@1.94.1
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      # The three tools the build calls, at the versions the README names. The optimiser
+      # (wasm-opt) comes with the npm dependencies, which the build checks for.
+      - uses: jetli/wasm-pack-action@v0.2.0
+        with:
+          wasm-pack-version: "0.15.0"
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - uses: taiki-e/install-action@wasm-tools
+        with:
+          tool: wasm-tools@1.263.0
+
+      - run: npm ci
+
+      - name: Lint the Rust sources, for the machine and for the browser
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy --workspace --all-targets --target wasm32-unknown-unknown -- -D warnings
+
+      # Before anything is built over them, the committed release files are checked
+      # against what SHA256.txt records for them.
+      - name: The release files are the ones recorded
+        working-directory: release
+        run: sha256sum -c SHA256.txt
+
+      # The Rust suite and the JS suite. Among them: the Arena admission checklist on the
+      # committed release component, the component's behaviour in matches, the parity of
+      # the page's engine with the component, and that the release was built from the
+      # sources as they are.
+      - name: The Rust and JS suites
+        run: npm test
+
+      # From a clean clone: the rules profile against its digest, the Arena components,
+      # the page's WebAssembly, the site in dist/ and the release in release/.
+      - name: The site and the release
+        run: npm run build
+
+      # The freshly built release component plays the fixture opponent as Red, as Blue
+      # and against itself, under the independent referee. A match that ends in a
+      # forfeit, shows a malformed frame, runs over its time or cannot be replayed to the
+      # same frame fails the run.
+      - name: The conformance matches
+        run: node tools/conformance/run.mjs

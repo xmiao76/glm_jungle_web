@@ -22,12 +22,12 @@ pub const HARD_MILLIS: f64 = 1000.0;
 /// The time the shell keeps back from every budget, so that the move reaches the page
 /// within the budget and not merely the end of the search.
 ///
-/// Measured on a fast machine, some 15 to 35 ms pass around a search: the request and
-/// the reply each wait for the page's own work between frames, and the search takes a
-/// millisecond or two to notice its deadline. All of that grows on a slower machine,
-/// where the search's deadline does not shrink. So twice the measured overhead is kept
-/// back, which leaves a move about 125 ms of room for a slower machine, and costs Hard
-/// some 7% of its second.
+/// Measured on the machine this was built on, some 15 to 35 ms pass around a search: the
+/// request and the reply each wait for the page's own work between frames, and the search
+/// takes a millisecond or two to notice its deadline. All of that grows on a slower
+/// machine, where the search's deadline does not shrink. So twice the measured overhead
+/// is kept back, which leaves a move about 125 ms of room for a slower machine, and
+/// costs Hard some 7% of its second.
 pub const MARGIN_MS: f64 = 140.0;
 
 /// How long the shell waits for the engine worker to come up before it uses the main
@@ -75,7 +75,7 @@ const _: () = {
     );
     assert!(
         MARGIN_MS >= 4.0 * 35.0,
-        "the allowance is four times what a fast machine needs around a search"
+        "the allowance is four times what was measured around a search on the machine this was built on"
     );
     assert!(think(Level::Easy).millis - MARGIN_MS > 100.0);
     assert!(think(Level::Medium).millis - MARGIN_MS > 100.0);

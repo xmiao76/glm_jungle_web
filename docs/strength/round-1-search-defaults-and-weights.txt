@@ -1,0 +1,110 @@
+round 1: variant (A) vs default (B), 200 games, 20k nodes, 2026-11-24T18:50:30Z
+### no-aspiration
+A: W   82  D  39  L   79   score  50.7% ± 6.9%   +5 Elo (95%: -43 to +53)
+endings: den 161, no-capture 11, repetition 28
+### no-futility
+A: W   84  D  38  L   78   score  51.5% ± 6.9%   +10 Elo (95%: -38 to +58)
+endings: den 162, no-capture 11, repetition 27
+### no-lmr-aggressive
+A: W   65  D  43  L   92   score  43.2% ± 6.9%   -47 Elo (95%: -96 to +1)
+endings: den 157, no-capture 17, repetition 26
+### no-den-extension
+A: W   78  D  32  L   90   score  47.0% ± 6.9%   -21 Elo (95%: -69 to +27)
+endings: den 168, no-capture 14, repetition 18
+### rfp
+A: W   74  D  44  L   82   score  48.0% ± 6.9%   -14 Elo (95%: -62 to +34)
+endings: den 156, no-capture 12, repetition 32
+### null-move
+A: W   87  D  30  L   83   score  51.0% ± 6.9%   +7 Elo (95%: -41 to +55)
+endings: den 170, no-capture 12, repetition 18
+### countermove
+A: W   82  D  36  L   82   score  50.0% ± 6.9%   +0 Elo (95%: -48 to +48)
+endings: den 164, no-capture 14, repetition 22
+### qsee-prune
+A: W   87  D  31  L   82   score  51.2% ± 6.9%   +9 Elo (95%: -39 to +57)
+endings: den 169, no-capture 13, repetition 18
+### tt=14
+A: W   88  D  33  L   79   score  52.2% ± 6.9%   +16 Elo (95%: -32 to +64)
+endings: den 167, no-capture 13, repetition 20
+### tt=16
+A: W   83  D  33  L   84   score  49.8% ± 6.9%   -2 Elo (95%: -50 to +46)
+endings: den 167, no-capture 10, repetition 23
+### w.den_threat=16
+A: W   88  D  32  L   80   score  52.0% ± 6.9%   +14 Elo (95%: -34 to +62)
+endings: den 168, no-capture 8, repetition 24
+### w.den_threat=4
+A: W   81  D  42  L   77   score  51.0% ± 6.9%   +7 Elo (95%: -41 to +55)
+endings: den 158, no-capture 16, repetition 26
+### w.den_defense=12
+A: W   72  D  48  L   80   score  48.0% ± 6.9%   -14 Elo (95%: -62 to +34)
+endings: den 152, no-capture 19, repetition 29
+### w.den_defense=3
+A: W   79  D  42  L   79   score  50.0% ± 6.9%   +0 Elo (95%: -48 to +48)
+endings: den 158, no-capture 13, repetition 29
+### w.mobility=2
+A: W   73  D  47  L   80   score  48.2% ± 6.9%   -12 Elo (95%: -60 to +36)
+endings: den 153, no-capture 16, repetition 31
+### w.mobility=0
+A: W   80  D  40  L   80   score  50.0% ± 6.9%   +0 Elo (95%: -48 to +48)
+endings: den 160, no-capture 15, repetition 25
+### w.rat_ele=160
+A: W   67  D  48  L   85   score  45.5% ± 6.9%   -31 Elo (95%: -80 to +17)
+endings: den 152, no-capture 14, repetition 34
+### w.rat_ele=40
+A: W   91  D  41  L   68   score  55.8% ± 6.9%   +40 Elo (95%: -8 to +88)
+endings: den 159, no-capture 7, repetition 34
+### w.race_w=50
+A: W   84  D  32  L   84   score  50.0% ± 6.9%   +0 Elo (95%: -48 to +48)
+endings: den 168, no-capture 8, repetition 24
+### w.race_w=10
+A: W   84  D  32  L   84   score  50.0% ± 6.9%   +0 Elo (95%: -48 to +48)
+endings: den 168, no-capture 8, repetition 24
+### w.pst_phase_max=1.0
+A: W   82  D  31  L   87   score  48.8% ± 6.9%   -9 Elo (95%: -57 to +39)
+endings: den 169, no-capture 9, repetition 22
+### w.pst_phase_max=1.5
+A: W   85  D  33  L   82   score  50.7% ± 6.9%   +5 Elo (95%: -43 to +53)
+endings: den 167, no-capture 12, repetition 21
+### w.material_scale=6
+A: W   82  D  36  L   82   score  50.0% ± 6.9%   +0 Elo (95%: -48 to +48)
+endings: den 164, no-capture 7, repetition 29
+### w.material_scale=14
+A: W   83  D  32  L   85   score  49.5% ± 6.9%   -3 Elo (95%: -51 to +45)
+endings: den 168, no-capture 11, repetition 21
+### w.trap_danger_near=4
+A: W   84  D  32  L   84   score  50.0% ± 6.9%   +0 Elo (95%: -48 to +48)
+endings: den 168, no-capture 8, repetition 24
+### w.adv_spread=10
+A: W   87  D  42  L   71   score  54.0% ± 6.9%   +28 Elo (95%: -20 to +76)
+endings: den 158, no-capture 12, repetition 30
+### w.adv_spread=18
+A: W   84  D  32  L   84   score  50.0% ± 6.9%   +0 Elo (95%: -48 to +48)
+endings: den 168, no-capture 9, repetition 23
+### w.center_file=0
+A: W   75  D  43  L   82   score  48.2% ± 6.9%   -12 Elo (95%: -60 to +36)
+endings: den 157, no-capture 11, repetition 32
+### w.center_file=4
+A: W   77  D  44  L   79   score  49.5% ± 6.9%   -3 Elo (95%: -51 to +45)
+endings: den 156, no-capture 10, repetition 34
+### w.rat_water=12
+A: W   84  D  36  L   80   score  51.0% ± 6.9%   +7 Elo (95%: -41 to +55)
+endings: den 164, no-capture 10, repetition 26
+### w.rat_water=0
+A: W   82  D  45  L   73   score  52.2% ± 6.9%   +16 Elo (95%: -32 to +64)
+endings: den 155, no-capture 16, repetition 29
+### w.ele_water_adjacent=0
+A: W   75  D  39  L   86   score  47.2% ± 6.9%   -19 Elo (95%: -67 to +29)
+endings: den 161, no-capture 10, repetition 29
+### w.ele_water_adjacent=-12
+A: W   82  D  38  L   80   score  50.5% ± 6.9%   +3 Elo (95%: -45 to +51)
+endings: den 162, no-capture 11, repetition 27
+### w.home_defense_dog=12
+A: W   79  D  53  L   68   score  52.8% ± 6.9%   +19 Elo (95%: -29 to +67)
+endings: den 147, no-capture 18, repetition 35
+### w.max_den_dist=12
+A: W   84  D  32  L   84   score  50.0% ± 6.9%   +0 Elo (95%: -48 to +48)
+endings: den 168, no-capture 8, repetition 24
+### w.max_den_dist=20
+A: W   84  D  32  L   84   score  50.0% ± 6.9%   +0 Elo (95%: -48 to +48)
+endings: den 168, no-capture 8, repetition 24
+done 2026-11-24T19:08:06Z

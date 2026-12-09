@@ -1,0 +1,9 @@
+node tools/conformance/run.mjs, 2026-12-07, on the release component as committed
+
+release: GLM-5.4 · ClaudeCode  175103 bytes  sha256 0c88693d83196274a0f984837952ee756883bd1d61c5100216af58611f038ec1
+fixture: Fixture Opponent
+match settings: medium, seed 20261120, 20000 nodes, 5 s per move
+PASS  as-red           37 plies  red wins by den                    slowest move   10 ms  4.9s
+PASS  as-blue          32 plies  blue wins by den                   slowest move    7 ms  4.3s
+PASS  against-itself  141 plies  red wins by den                    slowest move    7 ms  18.4s
+frames and summary: generated/conformance/run/

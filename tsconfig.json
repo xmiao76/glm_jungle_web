@@ -23,9 +23,8 @@
       "node"
     ],
     "paths": {
-      // Either way of starting the engine worker has the same shape.
       "@engine-worker": [
-        "./src/engineWorker.url.ts"
+        "./src/engineWorkerFile.ts"
       ]
     }
   },

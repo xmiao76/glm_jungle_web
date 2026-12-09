@@ -5,6 +5,8 @@
 //   node tools/e2e/site.mjs --browser chrome     or one installed here: chrome, msedge
 //   node tools/e2e/site.mjs --quick              without the games played to their end
 //   node tools/e2e/site.mjs --page file          release/index.html, opened from the file system
+//   node tools/e2e/site.mjs --at https://…       a site that is served already, such as the
+//                                                published one: the checks after deploying
 //
 // The site is served from dist/ on a loopback port, or opened as a file with --page
 // file, and driven with Playwright. Each check prints a line; a failed check, a console
@@ -13,6 +15,11 @@
 // What was measured is printed with its check: how long the page took to load, how long
 // every engine move took from its request to the page, and whether the engine ran in a
 // worker or on the page's own thread.
+//
+// Which thread the engine runs on is the browser's to allow. In a site that is served a
+// worker is always possible, and demanded. On a page opened from the file system it is
+// recorded with the results instead: what is demanded there is that the game goes on
+// either way.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -26,10 +33,14 @@ const browserName = flag("--browser") ?? "chromium";
 const quick = args.includes("--quick");
 const pageKind = flag("--page") ?? "site";
 const fromFile = pageKind === "file";
-/** Browsers installed on this machine, which Playwright drives by channel. */
+/** A site that is served already, such as the published one: `--at https://…`. */
+const address = flag("--at");
+/** Browsers installed on this machine, which Playwright drives by channel: it starts
+ * Chrome and Edge through its Chromium type, with the channel named. */
 const channels = { chrome: "chrome", msedge: "msedge" };
-const browserType = channels[browserName] ?? { chromium, firefox, webkit }[browserName];
+const browserType = { chromium, firefox, webkit }[channels[browserName] ? "chromium" : browserName];
 if (!browserType) throw new Error(`Unknown browser "${browserName}".`);
+const launchOptions = channels[browserName] ? { channel: channels[browserName] } : {};
 
 const ONE_SECOND = 1000;
 /** Longer than Medium's whole budget, after which a reply that was not dropped has come. */
@@ -51,6 +62,16 @@ const GAME_TIMEOUT = 12 * 60_000;
  * is not compared with a fixed number alone. */
 const RESPONSIVE_FPS = 15;
 const RESPONSIVE_SHARE = 0.35;
+/** What the page must keep drawing while the engine thinks on the page's own thread.
+ * That engine takes a slice of every frame by design, so the share above is no measure
+ * there; the floor is. It is the lower one of the two, with room under what is measured:
+ * WebKit, as Playwright builds it on Windows, paints the whole window in software, and
+ * reads 14 to 16 frames a second on that path, on a loopback port as on the published
+ * site. Twelve leaves an input some 85 ms at most to wait. */
+const OWN_THREAD_FPS = 12;
+/** How long a page's stylesheet is held back, to have it arrive after the page's script
+ * has started. */
+const STYLESHEET_LATE_MS = 2500;
 const who = identity();
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -184,13 +205,26 @@ const frameRate = (page) =>
       }),
   );
 
+/** How many pages have been opened, so that a problem can be laid at the right one. */
+let pagesOpened = 0;
+
 /** A new page that collects what the game tells the page, and what goes wrong in it. */
 async function newPage(browser, init, argument) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const number = ++pagesOpened;
+  /** Records what went wrong in this page, and says so at once, where in the run it did. */
+  const problem = (what) => {
+    pageProblems.push(`${what} (page ${number})`);
+    console.log(`      problem on page ${number}: ${what}`);
+  };
   page.on("console", (message) => {
-    if (message.type() === "error") pageProblems.push(`console: ${message.text()}`);
+    if (message.type() !== "error") return;
+    // Where the browser lays the message, when it says: a bare "Failed to load resource"
+    // says nothing else, and the place is what tells which resource it was.
+    const { url } = message.location();
+    problem(`console: ${message.text()}${url ? ` (at ${url.slice(0, 110)})` : ""}`);
   });
-  page.on("pageerror", (error) => pageProblems.push(`uncaught: ${error.message}`));
+  page.on("pageerror", (error) => problem(`uncaught: ${error.message}`));
   await page.addInitScript(() => {
     window.__arrivals = [];
     window.addEventListener("jungle-ai-move", (event) => window.__arrivals.push(event.detail));
@@ -215,21 +249,36 @@ let server;
 let url;
 if (fromFile) {
   url = `file:///${resolve("release/index.html").replaceAll("\\", "/")}`;
+} else if (address) {
+  url = address;
 } else {
   ({ server, url } = await serve({ root: "dist", port: 0, open: false }));
 }
-const browser = await browserType.launch(channels[browserName] ? { channel: channels[browserName] } : {});
+const browser = await browserType.launch(launchOptions);
 console.log(
-  `site checks in ${browserName}${fromFile ? ", release/index.html from the file system" : ", dist/ over HTTP"}`,
+  `site checks in ${browserName} ${browser.version()}${fromFile ? ", release/index.html from the file system" : address ? `, at ${address}` : ", dist/ over HTTP"}`,
 );
 let page;
+/** Where the engine ran on an ordinary page in this browser: "worker" or "main-thread". */
+let backend;
 try {
   // ---- The menu, the rules and the Arena component ----
   page = await newPage(browser);
   const loadMs = await open(page, url);
-  const backend = await app(page).getAttribute("data-engine");
+  backend = await app(page).getAttribute("data-engine");
   check("the game loads and shows its menu", (await app(page).getAttribute("data-screen")) === "menu", `${loadMs} ms, engine on the ${backend}`);
-  check("the engine runs in a worker", backend === "worker", `data-engine="${backend}"`);
+  if (fromFile) {
+    // Which thread the engine gets on a page opened from the file system is for the
+    // browser to allow, so it is recorded here, not demanded. What is demanded is that
+    // the game goes on either way, which every check below asks of it.
+    check(
+      `recorded: on a page opened from the file system, the engine runs ${backend === "worker" ? "in a worker" : "on the page's own thread"}`,
+      true,
+      `data-engine="${backend}"`,
+    );
+  } else {
+    check("the engine runs in a worker", backend === "worker", `data-engine="${backend}"`);
+  }
 
   const menuText = await page.locator(".identity").innerText();
   const identityShown = [
@@ -286,13 +335,21 @@ try {
 
   await openSheet(page, "Download Arena");
   await page.locator(".facts__hash").first().waitFor({ timeout: 30_000 });
-  const component = readFileSync(resolve(fromFile ? "release" : "generated/components", fromFile ? who["release-filename"] : "arena.wasm"));
+  // What the component's bytes should be: as the site's build wrote them, for a site
+  // served here; as committed in release/, for the single file and for a site that is
+  // served already, where nothing else is at hand to compare with.
+  const committed = resolve("release", who["release-filename"]);
+  const component = readFileSync(fromFile || address ? committed : resolve("generated/components/arena.wasm"));
   const expectedHash = sha256(component);
   const shownHash = (await page.locator(".facts__hash").first().innerText()).trim();
   check("the Arena sheet shows the component's SHA-256", shownHash === expectedHash, shownHash);
   if (fromFile) {
     const served = sha256(readFileSync(resolve("generated/components/arena.wasm")));
     check("the single file carries the bytes of the component the site serves", served === expectedHash);
+  } else if (!address) {
+    // The production build, served on a loopback port: what it offers for download is
+    // the file that was committed for the Arena.
+    check("the site offers for download the component committed in release/", sha256(readFileSync(committed)) === expectedHash, expectedHash);
   }
   const factsText = await page.locator(".dialog__sheet.arena").innerText();
   const wanted = [
@@ -325,32 +382,61 @@ try {
   );
   check("the downloaded file is the release component, byte for byte", sha256(saved) === expectedHash, `${saved.length} bytes`);
   // The copy button says "Copied" only once the text is on the clipboard, and for a
-  // while, not for a frame.
-  const copyButton = page.locator(".dialog .button", { hasText: "SHA-256" });
+  // while, not for a frame. It is found by what it does, which does not change when
+  // its label does.
+  const copyButton = page.locator('.dialog .button[title^="Put the component"]');
+  // Where the browser will not let a page copy, the page offers the text to copy by hand.
+  let offeredByHand = false;
+  page.once("dialog", async (dialog) => {
+    offeredByHand = true;
+    await dialog.dismiss();
+  });
   try {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    await copyButton.click();
-    await page.locator(".dialog .button", { hasText: "Copied" }).waitFor({ timeout: 5_000 });
+  } catch {
+    // A browser whose clipboard a test cannot be given. Whether the page may copy is
+    // then left to the browser's own rule, which the check below goes along with.
+  }
+  await copyButton.click();
+  await page.waitForTimeout(400);
+  const label = (await copyButton.innerText()).trim();
+  if (offeredByHand) {
+    check(
+      "where the browser will not copy, the page offers the hash to copy by hand, and the button does not say it copied",
+      label !== "Copied",
+      label,
+    );
+  } else {
+    check("Copy SHA-256 says that it copied", label === "Copied", label);
     const onClipboard = await page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
     check(
-      "Copy SHA-256 puts the hash on the clipboard, and then says so",
+      "and the hash is on the clipboard",
       onClipboard === null || onClipboard === shownHash,
-      onClipboard === null ? "the clipboard could not be read back to compare" : onClipboard,
+      onClipboard === null ? "this browser does not let the test read the clipboard back to compare" : onClipboard,
     );
-    await page.waitForTimeout(COPIED_FOR_MS - 700);
-    check("the word \"Copied\" stays long enough to be read", (await copyButton.innerText()).trim() === "Copied");
-    await page.locator(".dialog .button", { hasText: "Copy SHA-256" }).waitFor({ timeout: 3_000 });
-    check("and goes again", (await copyButton.innerText()).trim() === "Copy SHA-256");
-  } catch (error) {
-    // A browser whose clipboard a test cannot be given, or one that would not copy.
-    const firstLine = error.message.split("\n")[0];
-    check("Copy SHA-256 puts the hash on the clipboard, and then says so", false, firstLine);
+    // How long the word stays, from the moment it is seen to the moment it is gone.
+    const shownSince = Date.now();
+    let stayed = 0;
+    while (stayed < 6_000 && (await copyButton.innerText()).trim() === "Copied") {
+      await page.waitForTimeout(100);
+      stayed = Date.now() - shownSince;
+    }
+    check(
+      "the word stays long enough to be read, and then goes",
+      stayed >= COPIED_FOR_MS - 900 && stayed <= COPIED_FOR_MS + 1_500 && (await copyButton.innerText()).trim() !== "Copied",
+      `${stayed} ms`,
+    );
   }
   await closeSheet(page);
 
   // ---- A game against the engine, with the person opening ----
   await startGame(page, { difficulty: "Medium", side: "Red", first: "You" });
   await waitForTurn(page);
+  if (backend !== "worker") {
+    // Where the browser gave the page no worker, the page has to say so on its own.
+    const unstarted = await page.locator(".status__error").innerText();
+    check("where the browser gives no worker, the page says why the engine is not in one", /main thread/i.test(unstarted), unstarted);
+  }
   await page.waitForTimeout(400);
   await clickSquare(page, 42);
   await page.locator(".marker--select").waitFor();
@@ -485,7 +571,7 @@ try {
   }
   await page.close();
 
-  // ---- Without a worker ----
+  // ---- Without a worker: the engine on the page's own thread ----
   page = await newPage(browser, () => {
     window.Worker = class {
       constructor() {
@@ -494,23 +580,255 @@ try {
     };
   });
   await open(page, url);
-  check("where no worker can start, the engine runs on the page's own thread", (await app(page).getAttribute("data-engine")) === "main-thread");
+  check(
+    "where no worker can start, the engine runs on the page's own thread",
+    (await app(page).getAttribute("data-engine")) === "main-thread",
+  );
+  const idleHere = await frameRate(page);
   await startGame(page, { mode: "Human vs AI", difficulty: "Hard", side: "Red", first: "You" });
   await waitForTurn(page);
   const reason = await page.locator(".status__error").innerText();
   check("and the page says why", /main thread/i.test(reason), reason);
   await page.waitForTimeout(400);
   await ELEPHANT_OPENS(page);
-  await page.waitForFunction(() => window.__arrivals.length >= 1, null, { timeout: 20_000 });
-  await waitForMoves(page, 2);
-  await waitForTurn(page);
-  const local = (await arrivals(page))[0];
+  await page.locator(".app[data-state='thinking']").waitFor();
+  // The search runs on this very thread, in slices: meanwhile the page has to keep
+  // drawing, and to take what the person does.
+  const localFrames = await frameRate(page);
   check(
-    "on the page's own thread, Hard still answers within its second",
-    local.backend === "main-thread" && local.latencyMs <= ONE_SECOND,
-    `${Math.round(local.latencyMs)} ms, depth ${local.depth}`,
+    "while the engine thinks on the page's own thread, the page keeps drawing",
+    localFrames >= OWN_THREAD_FPS,
+    `${localFrames} frames a second over the search, on a page that draws ${idleHere} on its idle menu`,
+  );
+  await waitForMoves(page, 2, 20_000);
+  await waitForTurn(page, 20_000);
+  // Five moves more, each of which has to be answered on time.
+  for (let turn = 0; turn < 5 && (await state(page)) === "playing"; turn += 1) {
+    const before = await moves(page);
+    await playAnyMove(page, turn);
+    if (turn === 0) {
+      await page.locator(".app[data-state='thinking']").waitFor({ timeout: 10_000 });
+      const flipped = page
+        .keyboard.press("f")
+        .then(() => page.locator(".board[data-flipped='true']").waitFor({ timeout: 2_000 }))
+        .then(
+          () => true,
+          () => false,
+        );
+      check("and takes input: the board flips while the engine thinks on it", (await flipped) === true);
+      await page.keyboard.press("f");
+      await page.locator(".board[data-flipped='false']").waitFor();
+    }
+    await waitForMoves(page, before + 2, 20_000);
+    await waitForTurn(page, 20_000);
+  }
+  const localAll = await arrivals(page);
+  const localLate = localAll.filter((move) => move.latencyMs > ONE_SECOND || move.backend !== "main-thread");
+  check(
+    "on the page's own thread, every Hard move comes within its second",
+    localAll.length >= 4 && localLate.length === 0,
+    `${localAll.length} moves, slowest ${slowest(localAll)} ms${localLate.length ? `, ${localLate.length} of them late or from elsewhere` : ""}`,
   );
   await page.close();
+
+  // ---- A stylesheet that arrives after the script ----
+  // The backdrop takes its colours from the palette in the page's stylesheet. On a
+  // network slower than a loopback port, the script can start before that stylesheet has
+  // come into effect. In WebKit the backdrop then stayed undrawn and the page logged an
+  // error: that was found on the published site. Here the stylesheet is held back, so
+  // that it happens every time. In the single file the stylesheet is inside the page,
+  // and nothing can be held back; that the backdrop is drawn is still checked.
+  page = await newPage(browser);
+  // Only where there is a stylesheet to hold back. In the single file there is none, and
+  // routing is not turned on there for its own sake either: under Playwright's request
+  // interception, WebKit fails to load a worker made from a `blob:` URL, which is how the
+  // single file starts its engine. The page then falls back to its own thread, as it
+  // should, and WebKit logs the load it was kept from making.
+  if (!fromFile) {
+    await page.route("**/*.css", async (route) => {
+      await new Promise((done) => setTimeout(done, STYLESHEET_LATE_MS));
+      await route.continue();
+    });
+  }
+  await open(page, url);
+  // A canvas that was never drawn on reads as clear.
+  const backdropDrawn = await page
+    .waitForFunction(
+      () => {
+        const canvas = document.querySelector("#backdrop");
+        const centre = canvas.getContext("2d").getImageData(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1);
+        return centre.data[3] === 255;
+      },
+      null,
+      { timeout: 15_000 },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+  check(
+    fromFile
+      ? "the single file, with its stylesheet inside it, draws its backdrop"
+      : "a stylesheet that arrives late costs no error, and the backdrop is drawn once it has",
+    backdropDrawn,
+    backdropDrawn ? "" : "the backdrop stayed clear",
+  );
+  await page.close();
+
+  // ---- Leaving, or starting over, while the engine thinks ----
+  page = await newPage(browser);
+  await open(page, url);
+  await startGame(page, { mode: "Human vs AI", difficulty: "Medium", side: "Red", first: "You" });
+  /** What cuts the search short, and which turn's move is played before it. */
+  const interruptions = [
+    [
+      "Escape to the menu",
+      async () => {
+        await page.keyboard.press("Escape");
+        await startGame(page, { mode: "Human vs AI", difficulty: "Medium", side: "Red", first: "You" });
+      },
+      0,
+    ],
+    [
+      "New game",
+      async () => {
+        await page.getByRole("button", { name: "New game" }).click();
+      },
+      7,
+    ],
+  ];
+  for (const [what, interrupt, turn] of interruptions) {
+    await waitForTurn(page);
+    await page.waitForTimeout(200);
+    // The person moves, and the engine starts thinking about its answer…
+    await playAnyMove(page, turn);
+    await page.locator(".app[data-state='thinking']").waitFor({ timeout: 10_000 });
+    // …which is cut short.
+    await interrupt();
+    await waitForTurn(page);
+    const told = (await arrivals(page)).length;
+    await page.waitForTimeout(LONGER_THAN_MEDIUM);
+    const stale = (await arrivals(page)).length - told;
+    check(
+      `${what} during a search leaves a fresh game, and no stale move follows`,
+      (await moves(page)) === 0 && stale === 0,
+      `${await moves(page)} moves, ${stale} moves arrived for the game left behind`,
+    );
+    await playAnyMove(page, turn + 3);
+    await waitForMoves(page, 2, 20_000);
+    await waitForTurn(page, 20_000);
+    check(
+      "and the engine answers the next move once",
+      (await moves(page)) === 2 && (await arrivals(page)).length === told + 1,
+      `${(await arrivals(page)).length - told} moves arrived`,
+    );
+  }
+  await page.close();
+
+  // ---- A worker whose script the browser cannot load ----
+  // A browser can refuse to run a worker's script. Chrome and Edge do, from a page opened
+  // from the file system, for a module worker made from the page's own source. What they
+  // fire at the worker is then a plain `error` event: an Event, which says nothing, where
+  // an ErrorEvent would carry the message of what was thrown. The page has to take that
+  // as it comes: give the worker up at once rather than after its whole waiting time, say
+  // why, and throw nothing.
+  page = await newPage(browser, () => {
+    const Real = window.Worker;
+    window.Worker = class extends Real {
+      constructor(...args) {
+        super(...args);
+        setTimeout(() => this.dispatchEvent(new Event("error")), 0);
+      }
+    };
+  });
+  const gaveUpAfter = await open(page, url);
+  const gaveUpTo = await app(page).getAttribute("data-engine");
+  check(
+    "a worker whose script cannot be loaded is given up without waiting the waiting time",
+    gaveUpTo === "main-thread" && gaveUpAfter <= loadMs + 2_000,
+    `the engine is "${gaveUpTo}" ${gaveUpAfter} ms after the page was asked for; on a page where the worker starts, the engine is "${backend}" after ${loadMs} ms`,
+  );
+  await startGame(page, { mode: "Human vs AI", difficulty: "Easy", side: "Red", first: "You" });
+  await waitForTurn(page);
+  const unloadable = await page.locator(".status__error").innerText();
+  check("and the page says why", /its script could not be loaded/.test(unloadable), unloadable);
+  await page.close();
+
+  // ---- A worker that is lost on a search ----
+  // The first worker either ends with an error, or takes its first request and never
+  // answers. Either way the page has to go on: the move it was working on is played
+  // as the first legal move, and a fresh worker takes over from there.
+  if (backend !== "worker")
+    check(
+      "a worker lost on a search costs a move, not the page",
+      true,
+      `not asked here: this browser gives ${fromFile ? "a page opened from the file system" : "this page"} no worker to lose`,
+    );
+  for (const fault of backend === "worker" ? ["ends with an error", "falls silent"] : []) {
+    page = await newPage(
+      browser,
+      (how) => {
+        window.__workers = 0;
+        const Real = window.Worker;
+        window.Worker = class extends Real {
+          constructor(...args) {
+            super(...args);
+            window.__workers += 1;
+          }
+        };
+        const post = Real.prototype.postMessage;
+        let searches = 0;
+        Real.prototype.postMessage = function (message, ...rest) {
+          if (message && message.type === "search" && searches === 0) {
+            searches += 1;
+            if (how === "ends with an error") {
+              this.terminate();
+              this.onerror(new ErrorEvent("error", { message: "simulated crash" }));
+            }
+            return;
+          }
+          return post.call(this, message, ...rest);
+        };
+      },
+      fault,
+    );
+    await open(page, url);
+    await startGame(page, { mode: "Human vs AI", difficulty: "Hard", side: "Red", first: "You" });
+    await waitForTurn(page);
+    await page.waitForTimeout(300);
+    const askedAt = Date.now();
+    await ELEPHANT_OPENS(page);
+    await waitForMoves(page, 2, HARD_BUDGET_MS + STALL_MS + 15_000);
+    // The move is counted as soon as it is played; it is the person's turn again once
+    // its animation is over.
+    await waitForTurn(page, 10_000);
+    const wentOnAfter = Date.now() - askedAt;
+    check(
+      `a worker that ${fault} on a search costs a move, not the page`,
+      (await state(page)) === "playing" && (await moves(page)) === 2,
+      `the game went on ${wentOnAfter} ms after the person moved`,
+    );
+    const said = await page.locator(".status__error").innerText();
+    check(
+      "the page says what happened, and that the first legal move was played",
+      /lost on this position/.test(said) && /first legal move/i.test(said),
+      said,
+    );
+    await page.locator(".app[data-engine='worker']").waitFor({ timeout: 15_000 });
+    const started = await page.evaluate(() => window.__workers);
+    check("a fresh worker took its place", started === 2, `${started} workers started in all`);
+    const told = (await arrivals(page)).length;
+    await playAnyMove(page, 0);
+    await waitForMoves(page, 4, 20_000);
+    await waitForTurn(page, 20_000);
+    const since = (await arrivals(page)).slice(told);
+    check(
+      "and the engine plays on, from the fresh worker",
+      since.length === 1 && since[0].backend === "worker" && since[0].latencyMs <= ONE_SECOND,
+      since.map((move) => `${Math.round(move.latencyMs)} ms on the ${move.backend}`).join(", ") || "no move arrived",
+    );
+    await page.close();
+  }
 
   // ---- A game against the engine, played to its end ----
   page = await newPage(browser);
@@ -520,16 +838,32 @@ try {
   if (quick) {
     check("the game against the engine is not played to its end", true, "--quick");
   } else {
-    for (let turn = 0; turn < 400 && (await state(page)) === "playing"; turn += 1) {
-      await playAnyMove(page, turn);
-      await page
-        .locator(".app[data-state='playing'], .app[data-state='over']")
+    // True once the engine's answer is on the board and it is the person's turn again
+    // with that many moves played, or the move has ended the game; false when neither
+    // has happened, which is a game that stopped. The count alone would do a moment
+    // too early: a move is counted before its animation is over.
+    const settled = (expected) =>
+      page
+        .locator(`.app[data-moves='${expected}'][data-state='playing'], .app[data-state='over']`)
         .waitFor({ timeout: 30_000 })
-        .catch(() => {});
+        .then(
+          () => true,
+          () => false,
+        );
+    let turns = 0;
+    let wentOn = true;
+    for (; turns < 400 && (await state(page)) === "playing"; turns += 1) {
+      const before = await moves(page);
+      await playAnyMove(page, turns);
+      wentOn = await settled(before + 2);
+      if (!wentOn) break;
     }
     const finalMoves = await moves(page);
-    const title = await page.locator(".result__title").innerText({ timeout: 5000 }).catch(() => "no result");
-    check("a game against the engine reaches a result", (await state(page)) === "over", `"${title}" after ${finalMoves} moves`);
+    if (!wentOn) {
+      check("the game against the engine goes on", false, `it stopped after ${finalMoves} moves, in state "${await state(page)}"`);
+    }
+    const title = await page.locator(".result__title").innerText({ timeout: 5_000 }).catch(() => "no result");
+    check("a game against the engine reaches a result", (await state(page)) === "over", `"${title}" after ${finalMoves} moves, ${turns} of the person's moves`);
     await clickSquare(page, 42);
     await page.waitForTimeout(400);
     check("a finished game takes no more moves", (await moves(page)) === finalMoves && (await state(page)) === "over");
@@ -551,6 +885,6 @@ try {
 check("no page wrote a console error or threw an exception", pageProblems.length === 0, pageProblems.slice(0, 5).join(" | "));
 const failed = results.filter((result) => !result.ok);
 console.log(
-  `\n${results.length - failed.length} of ${results.length} checks passed in ${browserName}${quick ? " (quick)" : ""}, in ${Math.round((Date.now() - startedAt) / 1000)} s.`,
+  `\n${results.length - failed.length} of ${results.length} checks passed in ${browserName}${quick ? " (quick)" : ""}${fromFile ? `, the engine on the ${backend}` : ""}, in ${Math.round((Date.now() - startedAt) / 1000)} s.`,
 );
 process.exit(failed.length || pageProblems.length ? 1 : 0);

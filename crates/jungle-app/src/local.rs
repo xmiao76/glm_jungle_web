@@ -20,8 +20,8 @@ struct Job {
     request: ToWorker,
     /// When the move is due, on the page's clock.
     deadline: f64,
-    /// When the first slice ran.
-    started_at: f64,
+    /// How long the slices have taken in all, in milliseconds.
+    spent_ms: f64,
     /// Positions visited so far, over every slice.
     nodes: u64,
     /// The deepest iteration completed so far.
@@ -65,7 +65,7 @@ impl LocalEngine {
         self.job = Some(Job {
             request: request.clone(),
             deadline: now + request.limits().time_ms.unwrap_or(0.0),
-            started_at: now,
+            spent_ms: 0.0,
             nodes: 0,
             found: None,
             started: false,
@@ -87,12 +87,16 @@ impl LocalEngine {
             return;
         };
         if job.is_over(now) {
-            self.answer(job, now, events);
+            self.answer(job, events);
             return;
         }
         // The Arena's search has no clock and is made in one slice. A search by time
         // gets a slice of the time left, on the table the slice before left.
         let by_nodes = job.request.by_nodes();
+        // The slice that uses up what is left of the time is the last one whatever it
+        // finds: the answer is given with it, and not a frame later, which on a slow
+        // frame would be a late move.
+        let last = !by_nodes && job.deadline - now <= SLICE_MS;
         let limits = if by_nodes {
             job.request.limits()
         } else {
@@ -103,6 +107,7 @@ impl LocalEngine {
         };
         let (state, legal) = job.request.position();
         let entrant = self.entrant.get_or_insert_with(Competitor::default);
+        let slice_started = clock();
         // Every iteration the slice completes that is deeper than any before is news.
         // The count an iteration reports covers this slice so far, so the slices before
         // are added to it.
@@ -132,20 +137,22 @@ impl LocalEngine {
         job.started = true;
         job.done = by_nodes;
         job.nodes += decision.nodes;
+        // The clock measures this slice: it is the search's, and starts with the slice.
+        job.spent_ms += (clock() - slice_started).max(0.0);
         // The answer is the deepest iteration completed, whichever slice completed it.
         if decision.depth > job.found.as_ref().map_or(0, |found| found.depth) {
             job.found = Some(decision);
         }
-        if job.forced {
-            // Nothing more can come of searching: the answer is given in this slice.
-            self.answer(job, now, events);
+        if job.forced || last {
+            // Nothing more can come of searching: the answer is given with this slice.
+            self.answer(job, events);
             return;
         }
         self.job = Some(job);
     }
 
     /// Answers the request with the deepest iteration completed.
-    fn answer(&mut self, job: Job, now: f64, events: &mut dyn FnMut(EngineEvent)) {
+    fn answer(&mut self, job: Job, events: &mut dyn FnMut(EngineEvent)) {
         let found = job.found.unwrap_or(Decision::UNSEARCHED);
         events(EngineEvent::Reply {
             id: job.request.id(),
@@ -153,7 +160,7 @@ impl LocalEngine {
             depth: found.depth,
             score: found.score,
             nodes: job.nodes,
-            elapsed_ms: (now - job.started_at).max(0.0),
+            elapsed_ms: job.spent_ms,
             proven: found.proven,
             backend: Backend::MainThread,
         });
@@ -263,9 +270,11 @@ mod tests {
         assert_eq!(id, 5);
         assert!((index as usize) < request.position().1.len(), "a legal move: {index}");
         assert!(depth >= 4, "depth {depth}");
-        // The answer comes in the first frame at or after the deadline.
+        // With the slice that uses up the rest of the time: it starts at the first
+        // frame within a slice of the deadline and runs to the deadline, so the answer
+        // is neither a frame early nor, on a slow frame, a frame late.
         assert!(
-            (50.0..50.0 + FRAME_MS).contains(&answered_at),
+            (50.0 - super::SLICE_MS..=50.0).contains(&answered_at),
             "answered at {answered_at} ms"
         );
         assert!(
@@ -390,7 +399,7 @@ mod tests {
         assert_eq!(id, 4);
         assert!(depth >= 4, "a search was made: depth {depth}");
         assert!(
-            (60.0..60.0 + FRAME_MS).contains(&answered_at),
+            (60.0 - super::SLICE_MS..=60.0).contains(&answered_at),
             "answered at {answered_at} ms"
         );
     }

@@ -1,0 +1,14 @@
+PASS chromium: the opening is on both boards (Red to move)
+PASS chromium: both canvases are 448 by 576 (448x576,448x576)
+PASS chromium: both seats presented the opening (revision 0 · 1 frames | revision 0 · 1 frames)
+PASS chromium: no malformed frame
+PASS chromium: the page shows the entrant's metadata
+PASS chromium: every pixel of both boards is opaque
+PASS chromium: the entrant and the fixture draw different boards
+PASS chromium: the match ends on a result (Red wins by den)
+PASS chromium: no seat forfeits
+PASS chromium: no malformed frame during the match
+PASS chromium: no render ran into the deadline
+PASS chromium: no browser errors (none)
+PASS chromium: seeking back replays a revision (Replaying revision 5 of 37)
+PASS chromium: no malformed frame while replaying

@@ -1,0 +1,11 @@
+the release engine against the v2.0.0 engine, each with 100 ms a move
+2026-12-07, on one Windows machine
+cargo run --release -p jungle-bench --features baseline -- baseline --time 100 --games 200 --workers 3
+
+A: time=100
+B: v2.0.0 engine, time=100
+100 pairings (200 games), 6 random opening plies, seed 1, 3 workers, 496.4 s
+A: W   95  D  78  L   27   score  67.0% ± 6.8%   +123 Elo (95%: +72 to +174)
+endings: den 121, invalid-move 1, no-capture 29, repetition 49
+on the board only: 199 of the 200 games, no seat having forfeited; W   94  D  78  L   27   score  66.8% ± 6.8%   +122 Elo (95%: +71 to +173)
+verdict: A is better

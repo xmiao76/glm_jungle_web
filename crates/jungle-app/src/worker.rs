@@ -70,7 +70,7 @@ pub type Spawner<'a> = &'a mut dyn FnMut() -> Result<Box<dyn Link>, String>;
 pub struct EngineClient {
     worker: web_sys::Worker,
     _onmessage: Closure<dyn FnMut(web_sys::MessageEvent)>,
-    _onerror: Closure<dyn FnMut(web_sys::ErrorEvent)>,
+    _onerror: Closure<dyn FnMut(web_sys::Event)>,
 }
 impl EngineClient {
     /// Connects to a worker the page created. Whatever the worker reports reaches `events`.
@@ -88,12 +88,19 @@ impl EngineClient {
                 ))),
             }
         }));
-        let onerror = Closure::wrap(Box::new(move |error: web_sys::ErrorEvent| {
-            error.prevent_default();
-            failed.emit(EngineEvent::Failed(format!(
-                "The engine worker stopped: {}",
-                error.message()
-            )));
+        let onerror = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            // The browser reports a worker that cannot run in either of two ways, and
+            // both have to be taken as they come. When its script threw, the event is an
+            // `ErrorEvent`, which carries the message of what was thrown. When its script
+            // could not be fetched at all, it is a plain `Event`, which carries nothing:
+            // reading a message from that one, as if it were there, throws.
+            event.prevent_default();
+            let why = js_sys::Reflect::get(event.as_ref(), &JsValue::from_str("message"))
+                .ok()
+                .and_then(|message| message.as_string())
+                .filter(|message| !message.is_empty())
+                .unwrap_or_else(|| "its script could not be loaded".to_owned());
+            failed.emit(EngineEvent::Failed(format!("The engine worker stopped: {why}")));
         }));
         worker.set_onmessage(Some(onmessage.as_ref().unchecked_ref()));
         worker.set_onerror(Some(onerror.as_ref().unchecked_ref()));

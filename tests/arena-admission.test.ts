@@ -1,7 +1,8 @@
-// The Arena's admission checklist, run against the release file in this repository.
+// The Arena's admission checklist, run against the release component as it is committed
+// in `release/`: the file a visitor downloads, and the one that goes to the Arena.
 // The seven checks follow the table in `jungle_prompt.md`, in its order.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -12,7 +13,9 @@ import { prepare } from "../tools/conformance/prepare.mjs";
 import { legalMoves, opening, toWire } from "../tools/conformance/referee.js";
 import { identity, releaseFilename } from "../tools/lib/identity.mjs";
 import { capture } from "../tools/lib/process.mjs";
-import { releasePath } from "./setup/components";
+
+const RELEASE = "release";
+const releaseFile = resolve(RELEASE, releaseFilename());
 
 type Frame = { width: number; height: number; rgba: Uint8Array };
 type Metadata = Record<string, string>;
@@ -31,7 +34,7 @@ const METADATA_FIELDS: Record<string, keyof ReturnType<typeof identity>> = {
   rulesDigest: "rules-digest",
 };
 
-const bytes = readFileSync(releasePath);
+const bytes = readFileSync(releaseFile);
 const scratch = resolve("generated/conformance/admission");
 const lf = (text: string) => text.replace(/\r\n/g, "\n");
 
@@ -62,18 +65,19 @@ describe("Arena admission checklist", () => {
     expect([...bytes.subarray(0, 8)]).toEqual([0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00]);
   });
 
+  // The file this checklist is run on is the one a visitor would download, and the one
+  // that goes to the Arena: the release component as it is committed in `release/`. That
+  // it was built from the sources around it is `tests/release.test.ts` to say: the same
+  // sources build to other bytes on another machine, so the bytes of a fresh build are
+  // no answer here.
+
   it("3. identity: the SHA-256 of the file names it, and names it by the rules", () => {
     expect(sha256Of(bytes)).toMatch(/^[0-9a-f]{64}$/);
-    expect(releasePath.endsWith(releaseFilename())).toBe(true);
-    // Once a release has been cut, `release/` holds the very same bytes.
-    const committed = resolve("release", releaseFilename());
-    if (existsSync(committed)) {
-      expect(sha256Of(readFileSync(committed))).toBe(sha256Of(bytes));
-    }
+    expect(releaseFile.endsWith(releaseFilename())).toBe(true);
   });
 
   it("4. contract: one import, one export, and the types of the verbatim WIT", () => {
-    const printed = capture("wasm-tools", ["component", "wit", releasePath]);
+    const printed = capture("wasm-tools", ["component", "wit", releaseFile]);
     expect(world(printed)).toEqual({
       imports: ["jungle:arena/display@1.0.0"],
       exports: ["jungle:arena/game@1.0.0"],

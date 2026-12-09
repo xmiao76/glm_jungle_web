@@ -74,25 +74,23 @@ pub fn wilson(points: f64, games: usize) -> (f64, f64) {
     (center - half, center + half)
 }
 
-/// Summarises the games engine A played, two per pairing.
+/// Summarises single games, whichever pairings they came from.
 ///
-/// The interval is the Wilson score interval over single games. The two games of a
-/// pairing share an opening and are correlated, which can only make this interval too
-/// wide, never too narrow, so a result it calls significant is significant.
-pub fn summarize(pairs: &[[Outcome; 2]]) -> Summary {
-    let games = pairs.len() * 2;
-    let wins = pairs
+/// The interval is the Wilson score interval over single games. Games that share an
+/// opening are correlated, which can only make this interval too wide, never too narrow,
+/// so a result it calls significant is significant.
+pub fn summarize_games(outcomes: &[Outcome]) -> Summary {
+    let games = outcomes.len();
+    let wins = outcomes
         .iter()
-        .flatten()
         .filter(|outcome| **outcome == Outcome::Win)
         .count();
-    let draws = pairs
+    let draws = outcomes
         .iter()
-        .flatten()
         .filter(|outcome| **outcome == Outcome::Draw)
         .count();
     let losses = games - wins - draws;
-    let points: f64 = pairs.iter().flatten().map(|outcome| outcome.points()).sum();
+    let points: f64 = outcomes.iter().map(|outcome| outcome.points()).sum();
     let score = if games == 0 {
         0.5
     } else {
@@ -109,6 +107,11 @@ pub fn summarize(pairs: &[[Outcome; 2]]) -> Summary {
         interval: (low, high),
         elo: elo(score),
     }
+}
+
+/// Summarises the games engine A played, two per pairing.
+pub fn summarize(pairs: &[[Outcome; 2]]) -> Summary {
+    summarize_games(&pairs.iter().flatten().copied().collect::<Vec<_>>())
 }
 impl Summary {
     /// Lower and upper end of the 95% confidence interval of the Elo difference. An end

@@ -1,0 +1,23 @@
+{
+  // The site on Cloudflare Pages: the `dist/` folder that `npm run build` makes.
+  //
+  // With this file in place, `npx wrangler pages deploy` uploads that folder to the
+  // project named below. See "Publish" in the README for the whole of it, and for the
+  // branch to name: Wrangler labels a deployment with the git branch it is run from, and
+  // only the project's production branch updates the live address. The build itself
+  // deploys nothing.
+  //
+  // The date is the newest that the Wrangler the project pins (4.167.0 in package.json)
+  // accepts. It matters only to code that runs on Cloudflare, and this site has none:
+  // every file in dist/ is served as it is.
+  //
+  // The game is one page, and a path that matches no file gets that page: Pages falls
+  // back to index.html when a site has no 404.html, which this one has not.
+  //
+  // `pages_build_output_dir` is what makes this a configuration for Pages. Written the
+  // other way, with `assets`, Wrangler warns that it is ignoring the file.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "glm-jungle",
+  "pages_build_output_dir": "./dist",
+  "compatibility_date": "2026-11-23"
+}

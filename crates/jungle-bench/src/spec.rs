@@ -38,6 +38,7 @@ impl Default for Spec {
 /// compare two identical engines.
 pub fn parse(text: &str) -> Result<Spec, String> {
     let mut spec = Spec::default();
+    let mut nodes_given = false;
     for token in text
         .split(',')
         .map(str::trim)
@@ -51,7 +52,10 @@ pub fn parse(text: &str) -> Result<Spec, String> {
             None => (token, None),
         };
         match key {
-            "nodes" => spec.limits.nodes = Some(required(value, key)?),
+            "nodes" => {
+                spec.limits.nodes = Some(required(value, key)?);
+                nodes_given = true;
+            }
             "depth" => spec.limits.depth = Some(required(value, key)?),
             "time" => spec.limits.time_ms = Some(required(value, key)?),
             "tt" => spec.tt_bits = required(value, key)?,
@@ -77,6 +81,11 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                 set_feature(&mut spec.config, name, on)?;
             }
         }
+    }
+    // A time limit of its own makes the clock the limit. Every specification starts from
+    // the Arena's node budget, which would otherwise cut the search short of that time.
+    if spec.limits.time_ms.is_some() && !nodes_given {
+        spec.limits.nodes = None;
     }
     Ok(spec)
 }
@@ -148,6 +157,31 @@ mod tests {
         assert_eq!(spec.tt_bits, 16);
         assert_eq!(spec.seed, 9);
         assert_eq!(parse("time=100").unwrap().limits.time_ms, Some(100.0));
+    }
+
+    #[test]
+    fn a_time_limit_alone_leaves_the_default_node_budget_out() {
+        // A specification starts from the Arena's budget. Given a time limit and no node
+        // budget of its own, the engine is limited by time alone: otherwise a duel "at
+        // equal time" would quietly be one at 20,000 nodes against the clock.
+        let spec = parse("time=100").unwrap();
+        assert_eq!(spec.limits.time_ms, Some(100.0));
+        assert_eq!(spec.limits.nodes, None);
+    }
+
+    #[test]
+    fn a_time_limit_and_a_node_budget_are_both_kept() {
+        for text in ["time=100,nodes=5000", "nodes=5000,time=100"] {
+            let spec = parse(text).unwrap();
+            assert_eq!(
+                (spec.limits.time_ms, spec.limits.nodes),
+                (Some(100.0), Some(5000)),
+                "{text}"
+            );
+        }
+        // Without a time limit, the Arena's budget stays as it is.
+        assert_eq!(parse("default").unwrap().limits.nodes, Some(20_000));
+        assert_eq!(parse("nodes=5000").unwrap().limits.nodes, Some(5000));
     }
 
     #[test]
